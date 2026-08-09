@@ -1,0 +1,41 @@
+import {
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+import { customers } from "./customers";
+
+// Only 'confirmed' exists in V0/V1; future states are added by a migration when needed
+// rather than widened to a plain text column now.
+export const orderStatus = pgEnum("order_status", ["confirmed"]);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderNumber: text("order_number").notNull(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    status: orderStatus("status").notNull().default("confirmed"),
+    subtotalPaise: integer("subtotal_paise").notNull(),
+    taxPaise: integer("tax_paise").notNull(),
+    totalPaise: integer("total_paise").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("orders_order_number_idx").on(table.orderNumber),
+    uniqueIndex("orders_idempotency_key_idx").on(table.idempotencyKey),
+  ],
+);

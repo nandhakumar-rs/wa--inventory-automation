@@ -1,0 +1,9 @@
+.next
+node_modules
+drizzle
+coverage
+package-lock.json
+
+# Hand-authored prose documents, not auto-formatted code.
+CLAUDE.md
+docs/
