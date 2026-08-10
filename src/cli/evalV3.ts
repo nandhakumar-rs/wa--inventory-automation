@@ -3,7 +3,6 @@
 // evaluation command for live model checks"). Run with:
 //   npm run eval:v3
 import { execSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 
 import { runTurn, type ToolCallTrace } from "@/agent/orchestrator";
@@ -30,7 +29,7 @@ type ResolvedIds = {
 type Verdict = "PASS" | "FAIL" | "NEEDS_REVIEW";
 
 function newSession(): Session {
-  return { id: randomUUID(), history: [], createdAt: new Date().toISOString() };
+  return { conversationId: null };
 }
 
 // prepare_order's args are the model's own JSON (parsed, unknown-typed) —

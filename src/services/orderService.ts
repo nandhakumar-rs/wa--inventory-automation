@@ -1,7 +1,7 @@
-import postgres from "postgres";
 import { z } from "zod";
 
 import { db, type DbClient, type Transaction } from "@/db/client";
+import { isUniqueConstraintViolation } from "@/db/pgErrors";
 import * as customerRepository from "@/db/repositories/customerRepository";
 import type { Customer } from "@/db/repositories/customerRepository";
 import * as orderRepository from "@/db/repositories/orderRepository";
@@ -355,12 +355,10 @@ export async function createOrder(
     // pre-check and this transaction's insert — refetch and return its
     // result instead of surfacing the constraint violation. Anything else
     // (wrong constraint, other error code) is a genuine infrastructure
-    // failure and must propagate, not be silently treated as safe.
-    if (
-      error instanceof postgres.PostgresError &&
-      error.code === "23505" &&
-      error.constraint_name === IDEMPOTENCY_KEY_CONSTRAINT
-    ) {
+    // failure and must propagate, not be silently treated as safe. See
+    // db/pgErrors.ts for why this can't just check `instanceof
+    // postgres.PostgresError` directly.
+    if (isUniqueConstraintViolation(error, IDEMPOTENCY_KEY_CONSTRAINT)) {
       const winner = await orderRepository.findByIdempotencyKey(
         db,
         idempotencyKey,

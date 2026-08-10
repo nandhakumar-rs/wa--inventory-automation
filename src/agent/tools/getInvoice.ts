@@ -3,13 +3,18 @@ import { z } from "zod";
 import { formatPaiseAsInr } from "@/domain/money";
 import { getInvoice } from "@/services/invoiceService";
 import { invalidArgumentsError, toToolError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
+// An id field must be a real id, not a name — see docs/dev-notes/v3.md's
+// crash-fix note for why.
 const inputSchema = z.object({
-  invoice_id: z.string().min(1),
+  invoice_id: z.uuid(),
 });
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+async function execute(
+  rawArgs: unknown,
+  _context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);

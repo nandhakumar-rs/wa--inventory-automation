@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 
 import { runTurn } from "@/agent/orchestrator";
@@ -6,8 +5,11 @@ import type { Session } from "@/agent/types";
 
 // Pure I/O and session bookkeeping — no order/invoice logic lives here.
 // Exercises the same orchestrator a future WhatsApp adapter (V6) will call.
+// conversationId: null tells runTurn to resolve/start a conversation itself
+// (V4 — see ADR-0008); /reset below sets it back to null to force a new one
+// on top of the automatic 15-minute idle rollover.
 function newSession(): Session {
-  return { id: randomUUID(), history: [], createdAt: new Date().toISOString() };
+  return { conversationId: null };
 }
 
 async function main() {

@@ -2,13 +2,16 @@ import { z } from "zod";
 
 import { searchCustomers } from "@/services/customerService";
 import { invalidArgumentsError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
 const inputSchema = z.object({
   query: z.string().min(1),
 });
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+async function execute(
+  rawArgs: unknown,
+  _context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);

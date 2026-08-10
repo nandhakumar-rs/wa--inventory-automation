@@ -19,9 +19,9 @@ export const customers = pgTable(
     // Fictional demo value only — never real customer data.
     billingAddress: text("billing_address").notNull(),
     // Basis points; 1000 = 10% off. Applied to the taxable subtotal before
-    // tax in domain/money.ts. Set only via the propose_discount/apply_discount
-    // agent tools or seed fixtures — see ADR-0006 for why those tools are an
-    // interim, prompt-gated (not deterministically confirmed) write path.
+    // tax in domain/money.ts. Set only via propose_discount + confirm_pending_action
+    // (a real, deterministically-confirmed write since V4 — see ADR-0008)
+    // or seed fixtures.
     discountBps: integer("discount_bps").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

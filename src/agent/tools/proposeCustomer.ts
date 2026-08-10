@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { proposeCustomer } from "@/services/customerService";
+import { preparePendingCustomer } from "@/services/pendingActionService";
 import { invalidArgumentsError, toToolError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
 const inputSchema = z.object({
   name: z.string().min(1),
@@ -10,13 +10,18 @@ const inputSchema = z.object({
   billing_address: z.string().min(1),
 });
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+// V4: persists a create_customer PendingAction alongside the preview — see
+// prepareOrder.ts for why the pending action's own id never appears here.
+async function execute(
+  rawArgs: unknown,
+  context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);
   }
 
-  const result = await proposeCustomer({
+  const result = await preparePendingCustomer(context.conversationId, {
     name: parsed.data.name,
     phone: parsed.data.phone,
     billingAddress: parsed.data.billing_address,
@@ -29,9 +34,9 @@ async function execute(rawArgs: unknown): Promise<ToolOutput> {
   return {
     ok: true,
     data: {
-      name: result.value.name,
-      phone: result.value.phone,
-      billingAddress: result.value.billingAddress,
+      name: result.value.preview.name,
+      phone: result.value.preview.phone,
+      billingAddress: result.value.preview.billingAddress,
     },
   };
 }
@@ -39,7 +44,7 @@ async function execute(rawArgs: unknown): Promise<ToolOutput> {
 export const proposeCustomerTool: ToolDefinition = {
   name: "propose_customer",
   description:
-    "Preview a new customer record before creating it — validates the name/phone/address and checks whether a customer with this name already exists. Does not create anything. Always call this and show the preview to the user before calling create_customer, and only call create_customer after the user explicitly confirms.",
+    "Preview a new customer record and store it as this conversation's pending confirmation — validates the name/phone/address and checks whether a customer with this name already exists. Does not create anything yet. Always call this and show the preview to the user, and only call confirm_pending_action after the user explicitly confirms.",
   inputSchema,
   execute,
 };

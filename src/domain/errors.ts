@@ -11,7 +11,11 @@ export type ErrorCode =
   | "INVOICE_NOT_FOUND"
   | "MODEL_UNAVAILABLE"
   | "CUSTOMER_ALREADY_EXISTS"
-  | "INVALID_DISCOUNT";
+  | "INVALID_DISCOUNT"
+  | "TOOL_EXECUTION_FAILED"
+  | "PENDING_ACTION_NOT_FOUND"
+  | "PENDING_ACTION_EXPIRED"
+  | "PENDING_ACTION_ALREADY_EXECUTED";
 
 // Plain data, never thrown — callers switch on `code` (a stable string union),
 // never on `message`. Real exceptions are reserved for genuine infrastructure

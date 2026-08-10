@@ -1,7 +1,7 @@
-import postgres from "postgres";
 import { z } from "zod";
 
 import { db } from "@/db/client";
+import { isUniqueConstraintViolation } from "@/db/pgErrors";
 import * as customerRepository from "@/db/repositories/customerRepository";
 import type { Customer } from "@/db/repositories/customerRepository";
 import { err, ok, pickSingleCandidate, type Result } from "@/domain/errors";
@@ -63,8 +63,9 @@ export type ProposedCustomer = {
 const CUSTOMER_NORMALIZED_NAME_CONSTRAINT = "customers_normalized_name_idx";
 
 // Read-only preview — validates and checks for an existing customer with
-// the same normalized name, but never writes. Half of the interim
-// propose/create write pattern documented in ADR-0006 (added post-V3).
+// the same normalized name, but never writes. Called by
+// pendingActionService.preparePendingCustomer, which persists the
+// PendingAction confirm_pending_action later acts on (ADR-0008).
 export async function proposeCustomer(
   rawInput: CustomerInput,
 ): Promise<Result<ProposedCustomer>> {
@@ -91,12 +92,10 @@ export async function proposeCustomer(
   });
 }
 
-// Write. Unlike createOrder/createInvoice, this IS directly callable by the
-// agent (via the create_customer tool) — the confirmation gate is enforced
-// only by the system prompt instructing the model to call this exclusively
-// after the user confirms a proposeCustomer preview, not by a persisted,
-// code-level gate. See ADR-0006 for the full trade-off and why it's an
-// accepted, temporary exception.
+// Write. Like createOrder/createInvoice, only reachable from agent-facing
+// code through pendingActionService.confirmPendingAction — never called
+// directly by a tool. See ADR-0008 (which superseded ADR-0006's earlier,
+// prompt-only-gated version of this same write).
 export async function createCustomer(
   rawInput: CustomerInput,
 ): Promise<Result<Customer>> {
@@ -131,11 +130,11 @@ export async function createCustomer(
     // CUSTOMER_ALREADY_EXISTS (an error), never silently treated as
     // success, even for the caller that lost the race. Anything else (wrong
     // constraint, other error code) is a genuine infrastructure failure and
-    // must propagate, not be silently treated as safe.
+    // must propagate, not be silently treated as safe. See db/pgErrors.ts
+    // for why this can't just check `instanceof postgres.PostgresError`
+    // directly.
     if (
-      error instanceof postgres.PostgresError &&
-      error.code === "23505" &&
-      error.constraint_name === CUSTOMER_NORMALIZED_NAME_CONSTRAINT
+      isUniqueConstraintViolation(error, CUSTOMER_NORMALIZED_NAME_CONSTRAINT)
     ) {
       const winner = await customerRepository.findByNormalizedName(
         db,
@@ -184,7 +183,8 @@ function validateDiscountBps(discountBps: number): Result<number> {
 }
 
 // Read-only preview — validates and resolves the customer, but never
-// writes. Half of the interim propose/apply write pattern (ADR-0006).
+// writes. Called by pendingActionService.preparePendingDiscount, which
+// persists the PendingAction confirm_pending_action later acts on (ADR-0008).
 export async function proposeDiscount(
   rawInput: ApplyDiscountInput,
 ): Promise<Result<ProposedDiscount>> {
@@ -207,8 +207,8 @@ export async function proposeDiscount(
   return ok({ customer, discountBps: validated.value });
 }
 
-// Write — same interim, prompt-gated-only confirmation pattern as
-// createCustomer. See ADR-0006.
+// Write — like createCustomer, only reachable from agent-facing code
+// through pendingActionService.confirmPendingAction. See ADR-0008.
 export async function applyDiscount(
   rawInput: ApplyDiscountInput,
 ): Promise<Result<Customer>> {

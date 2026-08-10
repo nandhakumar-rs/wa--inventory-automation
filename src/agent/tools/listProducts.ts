@@ -7,13 +7,16 @@ import {
 } from "@/domain/money";
 import { listActiveProducts } from "@/services/productService";
 import { invalidArgumentsError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
 // No arguments — takes an empty object so OpenAI's function-calling
 // contract still has a well-formed (if trivial) schema to advertise.
 const inputSchema = z.object({});
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+async function execute(
+  rawArgs: unknown,
+  _context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);

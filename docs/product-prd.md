@@ -418,29 +418,21 @@ The rounding method must be implemented once in the money domain module, documen
 - `list_products()` — added post-V3, based on live testing: without it, a user who does not already know an exact product name/SKU has no way to discover what is orderable before composing a request. Returns every active product's SKU, name, price, tax rate, and stock level.
 - `get_product(product_id)` — added post-V3, alongside `list_products()`. Returns full detail for one already-identified product (SKU, name, price, tax rate, stock, active status). Stock is informational only — no tool, service, or order/invoice creation path reads, reserves, or decrements it; this is deliberately not "complete inventory management" (§6 non-goal).
 - `estimate_price(items, customer_id?)` — added post-V3. A rough price quote for products/quantities, not requiring a resolved customer (unlike `prepare_order`). Supplying `customer_id` includes their discount. Never writes.
-- `prepare_order(customer_id, items)`
+- `prepare_order(customer_id, items)` — since V4, also persists a `create_order` `PendingAction` for the current conversation (see below).
 - `get_order(order_id)`
 - `get_invoice(invoice_id)`
+- `propose_customer(name, phone, billing_address)` — read-only preview, checks for a name collision. Since V4, also persists a `create_customer` `PendingAction`.
+- `propose_discount(customer_id, discount_bps)` — read-only preview, validates the rate (0–10,000 bps). Since V4, also persists an `apply_discount` `PendingAction`.
+- `propose_invoice()` — added in V4. No arguments — resolves the order most recently confirmed in the current conversation itself (via the `create_order` `PendingAction`'s own idempotency key), so the model never needs a raw order id across turns. Persists a `generate_invoice` `PendingAction`.
 
-### Write operations (orders and invoices)
+### Write operations — the confirmation mechanism (V4)
 
-The LLM does not directly execute unrestricted write tools for orders or invoices. It requests a prepared action; the orchestrator validates and stores it. A deterministic confirmation handler performs the final write.
+The LLM does not directly execute any write tool for orders, invoices, customers, or discounts. `prepare_order`/`propose_customer`/`propose_discount`/`propose_invoice` each store a versioned, expiring `PendingAction` for the current conversation; two generic tools act on whichever one is most recent:
 
-Internal service operations include:
+- `confirm_pending_action()` — no arguments. Resolves and executes the current conversation's most recently proposed pending action via the matching deterministic service (`createOrder`, `createInvoice`, `createCustomer`, or `applyDiscount`). Confirming twice is safe (idempotent) for all four types — see `docs/decisions/ADR-0008-pending-action-confirmation-mechanism.md` for exactly how, including the one type-specific nuance (`create_customer`).
+- `cancel_pending_action()` — no arguments. Cancels the current conversation's most recently proposed pending action; rejected if it was already executed.
 
-- `execute_confirmed_order(pending_action_id)`
-- `execute_confirmed_invoice(pending_action_id)`
-
-### Interim, prompt-gated write tools — customers and discounts (post-V3)
-
-Added post-V3 based on live testing, as a deliberate, documented **exception** to the write-operations rule above — see `docs/decisions/ADR-0006-interim-prompt-gated-write-tools.md` for the full trade-off. Unlike order/invoice writes, these four tools **are** directly callable by the LLM:
-
-- `propose_customer(name, phone, billing_address)` — read-only preview, checks for a name collision.
-- `create_customer(name, phone, billing_address)` — a real write. The confirmation gate is enforced only by the system prompt (the model must call `propose_customer` first and get explicit user confirmation before calling this) — not by a persisted, code-level gate like `execute_confirmed_order` will eventually have. Duplicate names are always rejected (`CUSTOMER_ALREADY_EXISTS`), including under concurrent calls.
-- `propose_discount(customer_id, discount_bps)` — read-only preview, validates the rate (0–10,000 bps).
-- `apply_discount(customer_id, discount_bps)` — a real write, same prompt-only confirmation pattern as `create_customer`.
-
-This is intended to be superseded once V4's real `PendingAction` gate exists — at that point these two write paths should migrate onto it and this exception should be removed.
+This retired `ADR-0006`'s earlier, prompt-only-gated exception for `create_customer`/`apply_discount` (that ADR is marked superseded by `ADR-0008`, not deleted) — every write in the system now goes through the same real, code-level confirmation gate, with no exceptions.
 
 Every tool must have:
 

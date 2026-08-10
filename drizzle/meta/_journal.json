@@ -36,6 +36,13 @@
       "when": 1786359690159,
       "tag": "0004_sweet_catseye",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1786375357375,
+      "tag": "0005_glossy_prowler",
+      "breakpoints": true
     }
   ]
 }

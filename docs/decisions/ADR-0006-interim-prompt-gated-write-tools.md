@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-08-10. Explicitly interim; expected to be superseded by V4.
+Superseded by `ADR-0008` — 2026-08-10. `create_customer`/`apply_discount` have been migrated onto the real, persisted `PendingAction` confirmation mechanism described there; they are no longer directly agent-callable tools. This record is kept, not deleted, per its own "Consequences" section below, which named exactly this outcome as the intended next step.
 
 ## Context
 

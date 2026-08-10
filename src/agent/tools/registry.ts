@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { applyDiscountTool } from "./applyDiscount";
-import { createCustomerTool } from "./createCustomer";
+import { cancelPendingActionTool } from "./cancelPendingAction";
+import { confirmPendingActionTool } from "./confirmPendingAction";
 import { estimatePriceTool } from "./estimatePrice";
 import { getInvoiceTool } from "./getInvoice";
 import { getOrderTool } from "./getOrder";
@@ -10,10 +10,15 @@ import { listProductsTool } from "./listProducts";
 import { prepareOrderTool } from "./prepareOrder";
 import { proposeCustomerTool } from "./proposeCustomer";
 import { proposeDiscountTool } from "./proposeDiscount";
+import { proposeInvoiceTool } from "./proposeInvoice";
 import { searchCustomerTool } from "./searchCustomer";
 import { searchProductTool } from "./searchProduct";
 import type { ToolDefinition } from "./types";
 
+// V4: create_customer/apply_discount are no longer directly callable tools —
+// confirm_pending_action is now the only path to any of the four writes
+// (create_order, generate_invoice, create_customer, apply_discount). See
+// ADR-0008, superseding ADR-0006's interim direct-write exception.
 export const toolRegistry: ToolDefinition[] = [
   searchCustomerTool,
   searchProductTool,
@@ -24,9 +29,10 @@ export const toolRegistry: ToolDefinition[] = [
   getOrderTool,
   getInvoiceTool,
   proposeCustomerTool,
-  createCustomerTool,
   proposeDiscountTool,
-  applyDiscountTool,
+  proposeInvoiceTool,
+  confirmPendingActionTool,
+  cancelPendingActionTool,
 ];
 
 // Derives each tool's JSON Schema from the exact same Zod schema used for

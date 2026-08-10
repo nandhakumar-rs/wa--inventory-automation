@@ -7,13 +7,18 @@ import {
 } from "@/domain/money";
 import { getProduct } from "@/services/productService";
 import { invalidArgumentsError, toToolError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
+// An id field must be a real id, not a name — see docs/dev-notes/v3.md's
+// crash-fix note for why.
 const inputSchema = z.object({
-  product_id: z.string().min(1),
+  product_id: z.uuid(),
 });
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+async function execute(
+  rawArgs: unknown,
+  _context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);

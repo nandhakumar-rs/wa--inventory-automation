@@ -3,24 +3,29 @@ import { z } from "zod";
 import { formatPaiseAsInr } from "@/domain/money";
 import { estimatePrice } from "@/services/orderService";
 import { invalidArgumentsError, toToolError } from "./errorMapping";
-import type { ToolDefinition, ToolOutput } from "./types";
+import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 
 // customer_id is optional — an estimate can be produced before any customer
 // is identified. As permissive as orderService's own estimatePriceInputSchema
 // on items (no min(1), plain quantity) for the same reason prepareOrder's
 // tool schema is: EMPTY_ORDER_ITEMS/INVALID_QUANTITY are business rules the
 // service already owns.
+// customer_id/product_id must be real ids, not names — see
+// docs/dev-notes/v3.md's crash-fix note for why.
 const inputSchema = z.object({
-  customer_id: z.string().min(1).optional(),
+  customer_id: z.uuid().optional(),
   items: z.array(
     z.object({
-      product_id: z.string().min(1),
+      product_id: z.uuid(),
       quantity: z.number(),
     }),
   ),
 });
 
-async function execute(rawArgs: unknown): Promise<ToolOutput> {
+async function execute(
+  rawArgs: unknown,
+  _context: ToolContext,
+): Promise<ToolOutput> {
   const parsed = inputSchema.safeParse(rawArgs);
   if (!parsed.success) {
     return invalidArgumentsError(parsed.error);
