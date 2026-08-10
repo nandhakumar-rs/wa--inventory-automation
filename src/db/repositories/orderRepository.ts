@@ -28,6 +28,32 @@ export async function findByIdempotencyKey(
   return { order, items };
 }
 
+export async function findById(
+  client: DbClient,
+  orderId: string,
+): Promise<Order | null> {
+  const [order] = await client
+    .select()
+    .from(orders)
+    .where(eq(orders.id, orderId));
+
+  return order ?? null;
+}
+
+// Used by invoicePdfService to join an invoice's line items at render time —
+// order_items rows are themselves already-immutable snapshots frozen at
+// order-creation time, so this live join needs no separate invoice_items
+// table.
+export async function findItemsByOrderId(
+  client: DbClient,
+  orderId: string,
+): Promise<OrderItem[]> {
+  return client
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, orderId));
+}
+
 // Transaction-scoped only — nextval() is non-transactional (a value is
 // consumed even if the surrounding transaction rolls back), so this must
 // never be called from a read-only path. See ADR-0002.

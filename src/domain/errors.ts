@@ -6,7 +6,9 @@ export type ErrorCode =
   | "PRODUCT_INACTIVE"
   | "INVALID_QUANTITY"
   | "EMPTY_ORDER_ITEMS"
-  | "DUPLICATE_LINE_ITEM";
+  | "DUPLICATE_LINE_ITEM"
+  | "ORDER_NOT_FOUND"
+  | "INVOICE_NOT_FOUND";
 
 // Plain data, never thrown — callers switch on `code` (a stable string union),
 // never on `message`. Real exceptions are reserved for genuine infrastructure

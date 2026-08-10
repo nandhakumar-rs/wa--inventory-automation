@@ -1,6 +1,7 @@
 import {
   integer,
   jsonb,
+  pgSequence,
   pgTable,
   text,
   timestamp,
@@ -15,6 +16,12 @@ export type CustomerSnapshot = {
   phone: string;
   billingAddress: string;
 };
+
+// Queried only inside createInvoice's write transaction, never from a read
+// path — nextval() is non-transactional. See ADR-0003.
+export const invoiceNumberSeq = pgSequence("invoice_number_seq", {
+  startWith: 1000,
+});
 
 export const invoices = pgTable(
   "invoices",
