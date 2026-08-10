@@ -1,6 +1,7 @@
 import {
   integer,
   pgEnum,
+  pgSequence,
   pgTable,
   text,
   timestamp,
@@ -13,6 +14,13 @@ import { customers } from "./customers";
 // Only 'confirmed' exists in V0/V1; future states are added by a migration when needed
 // rather than widened to a plain text column now.
 export const orderStatus = pgEnum("order_status", ["confirmed"]);
+
+// Queried only inside createOrder's write transaction, never from prepareOrder's
+// read path — sequences are non-transactional, so reading one during a preview
+// would silently advance numbering even though nothing was written.
+export const orderNumberSeq = pgSequence("order_number_seq", {
+  startWith: 1000,
+});
 
 export const orders = pgTable(
   "orders",
