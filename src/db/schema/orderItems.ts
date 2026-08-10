@@ -18,6 +18,10 @@ export const orderItems = pgTable("order_items", {
   unitPricePaise: integer("unit_price_paise").notNull(),
   taxRateBps: integer("tax_rate_bps").notNull(),
   subtotalPaise: integer("subtotal_paise").notNull(),
+  // Immutable snapshot of the discount applied to this line at order-creation
+  // time — like subtotal/tax, frozen even if the customer's discountBps
+  // changes later.
+  discountPaise: integer("discount_paise").notNull().default(0),
   taxPaise: integer("tax_paise").notNull(),
   totalPaise: integer("total_paise").notNull(),
 });

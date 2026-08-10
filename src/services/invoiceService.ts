@@ -47,6 +47,20 @@ export async function buildPreparedInvoice(
   return ok({ order, customer });
 }
 
+// Read-only lookup by the invoice's own id (distinct from findByOrderId,
+// which is keyed on the order it belongs to, and findByPdfToken, which
+// backs the public PDF route only). Used by the get_invoice agent tool (V3).
+export async function getInvoice(invoiceId: string): Promise<Result<Invoice>> {
+  const invoice = await invoiceRepository.findById(db, invoiceId);
+  if (!invoice) {
+    return err("INVOICE_NOT_FOUND", "No invoice was found for the given id.", {
+      invoiceId,
+    });
+  }
+
+  return ok(invoice);
+}
+
 // Internal signal used to unwind db.transaction() on an expected domain
 // failure without letting a real exception escape createInvoice's public
 // Result-based signature. See ADR-0003.

@@ -75,6 +75,7 @@ export async function insertOrderWithItems(
     customerId: string;
     idempotencyKey: string;
     subtotalPaise: number;
+    discountPaise: number;
     taxPaise: number;
     totalPaise: number;
     items: Omit<typeof orderItems.$inferInsert, "id" | "orderId">[];
@@ -87,6 +88,7 @@ export async function insertOrderWithItems(
       customerId: input.customerId,
       idempotencyKey: input.idempotencyKey,
       subtotalPaise: input.subtotalPaise,
+      discountPaise: input.discountPaise,
       taxPaise: input.taxPaise,
       totalPaise: input.totalPaise,
     })

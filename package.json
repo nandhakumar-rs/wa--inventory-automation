@@ -15,11 +15,14 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env src/db/migrate.ts",
     "db:seed": "tsx --env-file=.env src/db/seed/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "simulate": "tsx --env-file=.env src/cli/simulate.ts",
+    "eval:v3": "tsx --env-file=.env src/cli/evalV3.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.2",
     "next": "16.3.0",
+    "openai": "^7.4.0",
     "pdfkit": "^0.19.1",
     "postgres": "^3.4.9",
     "react": "19.2.8",

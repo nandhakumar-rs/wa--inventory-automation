@@ -8,7 +8,10 @@ export type ErrorCode =
   | "EMPTY_ORDER_ITEMS"
   | "DUPLICATE_LINE_ITEM"
   | "ORDER_NOT_FOUND"
-  | "INVOICE_NOT_FOUND";
+  | "INVOICE_NOT_FOUND"
+  | "MODEL_UNAVAILABLE"
+  | "CUSTOMER_ALREADY_EXISTS"
+  | "INVALID_DISCOUNT";
 
 // Plain data, never thrown — callers switch on `code` (a stable string union),
 // never on `message`. Real exceptions are reserved for genuine infrastructure

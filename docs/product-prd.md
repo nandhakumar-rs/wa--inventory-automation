@@ -237,6 +237,7 @@ Exact dependency versions must be pinned by the lockfile. Major dependency choic
 | `normalizedName` | Searchable normalized representation |
 | `phone` | Fictional demo value only |
 | `billingAddress` | Fictional demo value only |
+| `discountBps` | Added post-V3. Basis points, applied to the taxable subtotal before tax (§12, `docs/decisions/ADR-0007-per-customer-discount-calculation.md`). Set via `propose_discount`/`apply_discount` (`docs/decisions/ADR-0006-interim-prompt-gated-write-tools.md`) or seed fixtures |
 | `createdAt`, `updatedAt` | Audit timestamps |
 
 ### Product
@@ -249,6 +250,7 @@ Exact dependency versions must be pinned by the lockfile. Major dependency choic
 | `normalizedName` | Searchable normalized representation |
 | `unitPricePaise` | Integer paise; never floating-point currency |
 | `taxRateBps` | Basis points; `1800` means 18% |
+| `stockQuantity` | Added post-V3. Informational display only — not authoritative inventory management (excluded by §6); never read, reserved, or decremented by order/invoice creation |
 | `active` | Inactive products cannot be ordered |
 | `createdAt`, `updatedAt` | Audit timestamps |
 
@@ -261,8 +263,9 @@ Exact dependency versions must be pinned by the lockfile. Major dependency choic
 | `customerId` | Customer reference |
 | `status` | `confirmed` for created prototype orders; future states are excluded |
 | `subtotalPaise` | Deterministically calculated |
+| `discountPaise` | Added post-V3. Aggregate discount snapshot at creation time (§12) |
 | `taxPaise` | Deterministically calculated |
-| `totalPaise` | Subtotal plus tax |
+| `totalPaise` | Subtotal minus discount plus tax |
 | `idempotencyKey` | Unique key preventing duplicate creation |
 | `createdAt`, `updatedAt` | Audit timestamps |
 
@@ -281,8 +284,9 @@ Order items preserve immutable snapshots so later product edits cannot change hi
 | `unitPricePaise` | Unit price at order time |
 | `taxRateBps` | Tax rate at order time |
 | `subtotalPaise` | Unit price multiplied by quantity |
-| `taxPaise` | Calculated per defined rounding rule |
-| `totalPaise` | Subtotal plus tax |
+| `discountPaise` | Added post-V3. Line-level discount snapshot at order time (§12) |
+| `taxPaise` | Calculated per defined rounding rule, on the amount after discount |
+| `totalPaise` | Subtotal minus discount plus tax |
 
 ### Invoice
 
@@ -323,13 +327,18 @@ All money values are stored and calculated as integer paise.
 
 ```text
 lineSubtotalPaise = unitPricePaise × quantity
-lineTaxPaise = round(lineSubtotalPaise × taxRateBps / 10,000)
-lineTotalPaise = lineSubtotalPaise + lineTaxPaise
+lineDiscountPaise = round(lineSubtotalPaise × discountBps / 10,000)
+lineTaxableAmountPaise = lineSubtotalPaise − lineDiscountPaise
+lineTaxPaise = round(lineTaxableAmountPaise × taxRateBps / 10,000)
+lineTotalPaise = lineTaxableAmountPaise + lineTaxPaise
 
 orderSubtotalPaise = sum(lineSubtotalPaise)
+orderDiscountPaise = sum(lineDiscountPaise)
 orderTaxPaise = sum(lineTaxPaise)
-orderTotalPaise = orderSubtotalPaise + orderTaxPaise
+orderTotalPaise = orderSubtotalPaise − orderDiscountPaise + orderTaxPaise
 ```
+
+`discountBps` (added post-V3, see `docs/decisions/ADR-0007-per-customer-discount-calculation.md`) is a per-customer basis-points rate, applied to the taxable amount **before** tax — tax is charged on the discounted amount, matching standard invoicing practice. It defaults to `0` (no discount) for every existing customer, so this is a strict extension of the original formula, not a breaking change.
 
 The rounding method must be implemented once in the money domain module, documented beside the formula, and covered by boundary tests. The agent must never perform or override these calculations.
 
@@ -406,18 +415,32 @@ The rounding method must be implemented once in the money domain module, documen
 
 - `search_customer(query)`
 - `search_product(query)`
+- `list_products()` — added post-V3, based on live testing: without it, a user who does not already know an exact product name/SKU has no way to discover what is orderable before composing a request. Returns every active product's SKU, name, price, tax rate, and stock level.
+- `get_product(product_id)` — added post-V3, alongside `list_products()`. Returns full detail for one already-identified product (SKU, name, price, tax rate, stock, active status). Stock is informational only — no tool, service, or order/invoice creation path reads, reserves, or decrements it; this is deliberately not "complete inventory management" (§6 non-goal).
+- `estimate_price(items, customer_id?)` — added post-V3. A rough price quote for products/quantities, not requiring a resolved customer (unlike `prepare_order`). Supplying `customer_id` includes their discount. Never writes.
 - `prepare_order(customer_id, items)`
 - `get_order(order_id)`
 - `get_invoice(invoice_id)`
 
-### Write operations
+### Write operations (orders and invoices)
 
-The LLM does not directly execute unrestricted write tools. It requests a prepared action; the orchestrator validates and stores it. A deterministic confirmation handler performs the final write.
+The LLM does not directly execute unrestricted write tools for orders or invoices. It requests a prepared action; the orchestrator validates and stores it. A deterministic confirmation handler performs the final write.
 
 Internal service operations include:
 
 - `execute_confirmed_order(pending_action_id)`
 - `execute_confirmed_invoice(pending_action_id)`
+
+### Interim, prompt-gated write tools — customers and discounts (post-V3)
+
+Added post-V3 based on live testing, as a deliberate, documented **exception** to the write-operations rule above — see `docs/decisions/ADR-0006-interim-prompt-gated-write-tools.md` for the full trade-off. Unlike order/invoice writes, these four tools **are** directly callable by the LLM:
+
+- `propose_customer(name, phone, billing_address)` — read-only preview, checks for a name collision.
+- `create_customer(name, phone, billing_address)` — a real write. The confirmation gate is enforced only by the system prompt (the model must call `propose_customer` first and get explicit user confirmation before calling this) — not by a persisted, code-level gate like `execute_confirmed_order` will eventually have. Duplicate names are always rejected (`CUSTOMER_ALREADY_EXISTS`), including under concurrent calls.
+- `propose_discount(customer_id, discount_bps)` — read-only preview, validates the rate (0–10,000 bps).
+- `apply_discount(customer_id, discount_bps)` — a real write, same prompt-only confirmation pattern as `create_customer`.
+
+This is intended to be superseded once V4's real `PendingAction` gate exists — at that point these two write paths should migrate onto it and this exception should be removed.
 
 Every tool must have:
 
@@ -506,6 +529,8 @@ Expected business failures must use stable error codes rather than matching erro
 - `ORDER_ALREADY_EXISTS`
 - `ORDER_NOT_FOUND`
 - `INVOICE_ALREADY_EXISTS`
+- `CUSTOMER_ALREADY_EXISTS` — added post-V3, for `create_customer`'s normalized-name collision check
+- `INVALID_DISCOUNT` — added post-V3, for `propose_discount`/`apply_discount`'s range validation (0–10,000 bps)
 - `WEBHOOK_SIGNATURE_INVALID`
 - `WEBHOOK_EVENT_ALREADY_PROCESSED`
 - `MODEL_UNAVAILABLE`

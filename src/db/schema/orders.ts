@@ -32,6 +32,10 @@ export const orders = pgTable(
       .references(() => customers.id),
     status: orderStatus("status").notNull().default("confirmed"),
     subtotalPaise: integer("subtotal_paise").notNull(),
+    // Aggregate discount applied at order-creation time (sum of per-line
+    // discounts) — an immutable snapshot, like subtotal/tax, not a live
+    // reference to the customer's current discountBps.
+    discountPaise: integer("discount_paise").notNull().default(0),
     taxPaise: integer("tax_paise").notNull(),
     totalPaise: integer("total_paise").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),

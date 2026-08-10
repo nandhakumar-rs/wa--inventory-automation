@@ -14,6 +14,17 @@ export async function findById(client: DbClient, id: string) {
   return rows[0] ?? null;
 }
 
+// Active-only catalog listing — mirrors searchActive's "active = true"
+// predicate rather than filtering listAll's results in application code, so
+// the "which products are orderable" rule lives in exactly one place.
+export async function listActive(client: DbClient) {
+  return client
+    .select()
+    .from(products)
+    .where(eq(products.active, true))
+    .orderBy(products.name);
+}
+
 // One batched query for validating every line item's product in an order,
 // instead of one SELECT per item (avoids N+1). Deliberately does NOT filter
 // by active — prepareOrder needs to see and reject inactive products with a

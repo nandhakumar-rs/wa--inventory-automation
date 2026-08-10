@@ -24,6 +24,20 @@ const prepareOrderInputSchema = z.object({
 
 export type PrepareOrderInput = z.infer<typeof prepareOrderInputSchema>;
 
+// customerId is optional here (unlike PrepareOrderInput) — an estimate can
+// be produced before any customer is identified. See estimatePrice below.
+const estimatePriceInputSchema = z.object({
+  customerId: z.string().min(1).optional(),
+  items: z.array(
+    z.object({
+      productId: z.string().min(1),
+      quantity: z.number(),
+    }),
+  ),
+});
+
+export type EstimatePriceInput = z.infer<typeof estimatePriceInputSchema>;
+
 export type PreparedOrderLine = {
   productId: string;
   skuSnapshot: string;
@@ -32,6 +46,7 @@ export type PreparedOrderLine = {
   unitPricePaise: number;
   taxRateBps: number;
   subtotalPaise: number;
+  discountPaise: number;
   taxPaise: number;
   totalPaise: number;
 };
@@ -40,9 +55,113 @@ export type PreparedOrder = {
   customer: Customer;
   items: PreparedOrderLine[];
   subtotalPaise: number;
+  discountPaise: number;
   taxPaise: number;
   totalPaise: number;
 };
+
+export type EstimatedPrice = {
+  customer: Customer | null;
+  items: PreparedOrderLine[];
+  subtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+};
+
+// Duplicate product lines are genuine ambiguity (merge the quantities, or is
+// this a mistake?), not something to silently guess at. Shared by
+// buildPreparedOrder and estimatePrice so the rule is defined once.
+function findDuplicateLineItem(
+  items: readonly { productId: string; quantity: number }[],
+): { productId: string; quantities: number[] } | null {
+  const quantitiesByProductId = new Map<string, number[]>();
+  for (const item of items) {
+    const seen = quantitiesByProductId.get(item.productId);
+    if (seen) {
+      seen.push(item.quantity);
+    } else {
+      quantitiesByProductId.set(item.productId, [item.quantity]);
+    }
+  }
+  for (const [productId, quantities] of quantitiesByProductId) {
+    if (quantities.length > 1) {
+      return { productId, quantities };
+    }
+  }
+  return null;
+}
+
+// Batched product lookup, per-line validation, and discount/tax pricing —
+// shared by buildPreparedOrder (customer always resolved) and estimatePrice
+// (customer optional, discountBps 0 when absent). Never writes.
+async function buildPricedLines(
+  client: DbClient,
+  items: readonly { productId: string; quantity: number }[],
+  discountBps: number,
+): Promise<Result<PreparedOrderLine[]>> {
+  const productIds = items.map((item) => item.productId);
+  const foundProducts = await productRepository.findManyByIds(
+    client,
+    productIds,
+  );
+  const productsById = new Map(
+    foundProducts.map((product) => [product.id, product]),
+  );
+
+  for (const item of items) {
+    if (!productsById.has(item.productId)) {
+      return err(
+        "PRODUCT_NOT_FOUND",
+        "No product was found for the given id.",
+        {
+          productId: item.productId,
+        },
+      );
+    }
+  }
+
+  for (const item of items) {
+    const product = productsById.get(item.productId);
+    if (product && !product.active) {
+      return err("PRODUCT_INACTIVE", "This product is no longer active.", {
+        productId: item.productId,
+      });
+    }
+  }
+
+  for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+      return err("INVALID_QUANTITY", "Quantity must be a positive integer.", {
+        productId: item.productId,
+        quantity: item.quantity,
+      });
+    }
+  }
+
+  const lines: PreparedOrderLine[] = items.map((item) => {
+    // Presence already confirmed above.
+    const product = productsById.get(item.productId)!;
+    const amounts = calculateLineAmounts({
+      unitPricePaise: product.unitPricePaise,
+      quantity: item.quantity,
+      taxRateBps: product.taxRateBps,
+      discountBps,
+    });
+
+    return {
+      productId: product.id,
+      skuSnapshot: product.sku,
+      nameSnapshot: product.name,
+      quantity: item.quantity,
+      unitPricePaise: product.unitPricePaise,
+      taxRateBps: product.taxRateBps,
+      ...amounts,
+    };
+  });
+
+  return ok(lines);
+}
 
 // Runs the same validation/calculation logic whether `client` is the plain
 // db (a read-only preview) or a transaction handle (Step 4, closing the gap
@@ -61,30 +180,13 @@ export async function buildPreparedOrder(
     return err("EMPTY_ORDER_ITEMS", "An order must contain at least one item.");
   }
 
-  // Duplicate product lines are genuine ambiguity (merge the quantities, or
-  // is this a mistake?), not something to silently guess at — write nothing
-  // and surface every quantity seen so a future clarification step (V3/V4)
-  // can ask the human, rather than V1 deciding on their behalf.
-  const quantitiesByProductId = new Map<string, number[]>();
-  for (const item of input.items) {
-    const seen = quantitiesByProductId.get(item.productId);
-    if (seen) {
-      seen.push(item.quantity);
-    } else {
-      quantitiesByProductId.set(item.productId, [item.quantity]);
-    }
-  }
-  for (const [productId, quantities] of quantitiesByProductId) {
-    if (quantities.length > 1) {
-      return err(
-        "DUPLICATE_LINE_ITEM",
-        "The same product appears more than once in this order.",
-        {
-          productId,
-          quantities,
-        },
-      );
-    }
+  const duplicate = findDuplicateLineItem(input.items);
+  if (duplicate) {
+    return err(
+      "DUPLICATE_LINE_ITEM",
+      "The same product appears more than once in this order.",
+      duplicate,
+    );
   }
 
   const customer = await customerRepository.findById(client, input.customerId);
@@ -98,74 +200,92 @@ export async function buildPreparedOrder(
     );
   }
 
-  const productIds = input.items.map((item) => item.productId);
-  const foundProducts = await productRepository.findManyByIds(
+  const linesResult = await buildPricedLines(
     client,
-    productIds,
+    input.items,
+    customer.discountBps,
   );
-  const productsById = new Map(
-    foundProducts.map((product) => [product.id, product]),
-  );
-
-  for (const item of input.items) {
-    if (!productsById.has(item.productId)) {
-      return err(
-        "PRODUCT_NOT_FOUND",
-        "No product was found for the given id.",
-        {
-          productId: item.productId,
-        },
-      );
-    }
+  if (!linesResult.ok) {
+    return linesResult;
   }
 
-  for (const item of input.items) {
-    const product = productsById.get(item.productId);
-    if (product && !product.active) {
-      return err("PRODUCT_INACTIVE", "This product is no longer active.", {
-        productId: item.productId,
-      });
-    }
-  }
+  const totals = calculateOrderTotals(linesResult.value);
 
-  for (const item of input.items) {
-    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
-      return err("INVALID_QUANTITY", "Quantity must be a positive integer.", {
-        productId: item.productId,
-        quantity: item.quantity,
-      });
-    }
-  }
-
-  const items: PreparedOrderLine[] = input.items.map((item) => {
-    // Presence already confirmed above.
-    const product = productsById.get(item.productId)!;
-    const amounts = calculateLineAmounts({
-      unitPricePaise: product.unitPricePaise,
-      quantity: item.quantity,
-      taxRateBps: product.taxRateBps,
-    });
-
-    return {
-      productId: product.id,
-      skuSnapshot: product.sku,
-      nameSnapshot: product.name,
-      quantity: item.quantity,
-      unitPricePaise: product.unitPricePaise,
-      taxRateBps: product.taxRateBps,
-      ...amounts,
-    };
-  });
-
-  const totals = calculateOrderTotals(items);
-
-  return ok({ customer, items, ...totals });
+  return ok({ customer, items: linesResult.value, ...totals });
 }
 
 export async function prepareOrder(
   input: PrepareOrderInput,
 ): Promise<Result<PreparedOrder>> {
   return buildPreparedOrder(db, input);
+}
+
+// Read-only price estimate — does not require a resolved customer, unlike
+// prepare_order. Supplying customerId applies that customer's discount;
+// omitting it produces a gross (no-discount) estimate. Never writes. Added
+// post-V3 so a prospective customer can ask "how much would this cost?"
+// before being identified — see docs/dev-notes/v3.md.
+export async function estimatePrice(
+  rawInput: EstimatePriceInput,
+): Promise<Result<EstimatedPrice>> {
+  const input = estimatePriceInputSchema.parse(rawInput);
+
+  if (input.items.length === 0) {
+    return err("EMPTY_ORDER_ITEMS", "An order must contain at least one item.");
+  }
+
+  const duplicate = findDuplicateLineItem(input.items);
+  if (duplicate) {
+    return err(
+      "DUPLICATE_LINE_ITEM",
+      "The same product appears more than once in this order.",
+      duplicate,
+    );
+  }
+
+  let customer: Customer | null = null;
+  if (input.customerId) {
+    customer = await customerRepository.findById(db, input.customerId);
+    if (!customer) {
+      return err(
+        "CUSTOMER_NOT_FOUND",
+        "No customer was found for the given id.",
+        {
+          customerId: input.customerId,
+        },
+      );
+    }
+  }
+
+  const linesResult = await buildPricedLines(
+    db,
+    input.items,
+    customer?.discountBps ?? 0,
+  );
+  if (!linesResult.ok) {
+    return linesResult;
+  }
+
+  const totals = calculateOrderTotals(linesResult.value);
+
+  return ok({ customer, items: linesResult.value, ...totals });
+}
+
+// Read-only lookup by the order's own id (distinct from
+// findByIdempotencyKey, which is keyed on the idempotency key used at
+// creation time). Used by the get_order agent tool (V3).
+export async function getOrder(
+  orderId: string,
+): Promise<Result<OrderWithItems>> {
+  const order = await orderRepository.findById(db, orderId);
+  if (!order) {
+    return err("ORDER_NOT_FOUND", "No order was found for the given id.", {
+      orderId,
+    });
+  }
+
+  const items = await orderRepository.findItemsByOrderId(db, order.id);
+  return ok({ order, items });
 }
 
 // Internal signal used to unwind db.transaction() on an expected domain
@@ -207,6 +327,7 @@ export async function createOrder(
         customerId: prepared.value.customer.id,
         idempotencyKey,
         subtotalPaise: prepared.value.subtotalPaise,
+        discountPaise: prepared.value.discountPaise,
         taxPaise: prepared.value.taxPaise,
         totalPaise: prepared.value.totalPaise,
         items: prepared.value.items.map((item) => ({
@@ -217,6 +338,7 @@ export async function createOrder(
           unitPricePaise: item.unitPricePaise,
           taxRateBps: item.taxRateBps,
           subtotalPaise: item.subtotalPaise,
+          discountPaise: item.discountPaise,
           taxPaise: item.taxPaise,
           totalPaise: item.totalPaise,
         })),

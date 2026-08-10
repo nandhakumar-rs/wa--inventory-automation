@@ -17,6 +17,18 @@ export async function findByOrderId(
   return invoice ?? null;
 }
 
+export async function findById(
+  client: DbClient,
+  invoiceId: string,
+): Promise<Invoice | null> {
+  const [invoice] = await client
+    .select()
+    .from(invoices)
+    .where(eq(invoices.id, invoiceId));
+
+  return invoice ?? null;
+}
+
 export async function findByPdfToken(
   client: DbClient,
   pdfToken: string,

@@ -51,6 +51,7 @@ export async function runSeed(): Promise<void> {
         normalizedName: sql`excluded.normalized_name`,
         unitPricePaise: sql`excluded.unit_price_paise`,
         taxRateBps: sql`excluded.tax_rate_bps`,
+        stockQuantity: sql`excluded.stock_quantity`,
         updatedAt: sql`now()`,
       },
     });
