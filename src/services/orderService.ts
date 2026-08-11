@@ -288,6 +288,41 @@ export async function getOrder(
   return ok({ order, items });
 }
 
+// Dashboard order-list read (V5) — most recent first, one row per order
+// with the customer's display name already joined in.
+export async function listOrders() {
+  return orderRepository.listAll(db);
+}
+
+// Dashboard order-detail read (V5) — getOrder plus the customer's display
+// name. Deliberately a separate function rather than changing
+// OrderWithItems's own shape, which createOrder/insertOrderWithItems/
+// findByIdempotencyKey and the V4 confirmation path already depend on
+// exactly as-is.
+export async function getOrderForDashboard(
+  orderId: string,
+): Promise<Result<OrderWithItems & { customerName: string }>> {
+  const result = await getOrder(orderId);
+  if (!result.ok) {
+    return result;
+  }
+
+  const customer = await customerRepository.findById(
+    db,
+    result.value.order.customerId,
+  );
+  if (!customer) {
+    // Unreachable via any normal business path: orders.customerId is a NOT
+    // NULL FK to customers.id — see invoiceService.buildPreparedInvoice for
+    // the same pattern on the identical case.
+    throw new Error(
+      `Data integrity violation: order ${result.value.order.id} references missing customer ${result.value.order.customerId}`,
+    );
+  }
+
+  return ok({ ...result.value, customerName: customer.name });
+}
+
 // Internal signal used to unwind db.transaction() on an expected domain
 // failure without letting a real exception escape createOrder's public
 // Result-based signature. See ADR-0002.

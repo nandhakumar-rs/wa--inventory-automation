@@ -1,11 +1,39 @@
-import { eq, sql, type InferSelectModel } from "drizzle-orm";
+import { desc, eq, sql, type InferSelectModel } from "drizzle-orm";
 
 import type { DbClient, Transaction } from "@/db/client";
-import { orderItems, orders } from "@/db/schema";
+import { customers, orderItems, orders } from "@/db/schema";
 
 export type Order = InferSelectModel<typeof orders>;
 export type OrderItem = InferSelectModel<typeof orderItems>;
 export type OrderWithItems = { order: Order; items: OrderItem[] };
+
+export type OrderSummary = {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  totalPaise: number;
+  status: Order["status"];
+  createdAt: Date;
+};
+
+// Dashboard order-list rows (V5). One JOIN for the customer's display name
+// instead of a per-row lookup — avoids N+1 (CLAUDE.md). Deliberately does
+// not fetch items; the detail view gets those separately via
+// findItemsByOrderId, since a list view never needs them.
+export async function listAll(client: DbClient): Promise<OrderSummary[]> {
+  return client
+    .select({
+      id: orders.id,
+      orderNumber: orders.orderNumber,
+      customerName: customers.name,
+      totalPaise: orders.totalPaise,
+      status: orders.status,
+      createdAt: orders.createdAt,
+    })
+    .from(orders)
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .orderBy(desc(orders.createdAt));
+}
 
 export async function findByIdempotencyKey(
   client: DbClient,

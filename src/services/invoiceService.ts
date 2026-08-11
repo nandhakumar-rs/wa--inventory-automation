@@ -60,6 +60,11 @@ export async function getInvoice(invoiceId: string): Promise<Result<Invoice>> {
   return ok(invoice);
 }
 
+// Dashboard invoice-list read (V5) — most recent first.
+export async function listInvoices() {
+  return invoiceRepository.listAll(db);
+}
+
 // Internal signal used to unwind db.transaction() on an expected domain
 // failure without letting a real exception escape createInvoice's public
 // Result-based signature. See ADR-0003.

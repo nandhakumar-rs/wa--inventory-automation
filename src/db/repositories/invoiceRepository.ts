@@ -1,9 +1,17 @@
-import { eq, sql, type InferSelectModel } from "drizzle-orm";
+import { desc, eq, sql, type InferSelectModel } from "drizzle-orm";
 
 import type { DbClient, Transaction } from "@/db/client";
 import { invoices, type CustomerSnapshot } from "@/db/schema";
 
 export type Invoice = InferSelectModel<typeof invoices>;
+
+// Dashboard invoice-list rows (V5), most recent first. No JOIN needed —
+// customerSnapshot is already denormalized on the invoice row itself, so
+// a plain select avoids N+1 by construction (unlike orders, which have no
+// equivalent snapshot and need orderRepository.listAll's JOIN instead).
+export async function listAll(client: DbClient): Promise<Invoice[]> {
+  return client.select().from(invoices).orderBy(desc(invoices.createdAt));
+}
 
 export async function findByOrderId(
   client: DbClient,
