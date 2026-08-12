@@ -12,6 +12,9 @@ import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 // service already owns.
 // customer_id/product_id must be real ids, not names — see
 // docs/dev-notes/v3.md's crash-fix note for why.
+// discount_bps is a plain, optional, freely re-suppliable input — not tied
+// to any customer. See ADR-0009 (superseding ADR-0007's per-customer
+// discount).
 const inputSchema = z.object({
   customer_id: z.uuid().optional(),
   items: z.array(
@@ -20,6 +23,7 @@ const inputSchema = z.object({
       quantity: z.number(),
     }),
   ),
+  discount_bps: z.number().optional(),
 });
 
 async function execute(
@@ -37,6 +41,7 @@ async function execute(
       productId: item.product_id,
       quantity: item.quantity,
     })),
+    discountBps: parsed.data.discount_bps,
   });
 
   if (!result.ok) {
@@ -68,7 +73,7 @@ async function execute(
 export const estimatePriceTool: ToolDefinition = {
   name: "estimate_price",
   description:
-    "Compute a rough price estimate for a list of products and quantities — does not require a known customer and does not create anything. Use this when someone just wants to know roughly how much something would cost before deciding to place a real order. If you already know the customer, pass customer_id to include their discount in the estimate. This is NOT a substitute for prepare_order: once a customer is identified and the order is being finalized, call prepare_order for the authoritative preview.",
+    "Compute a rough price estimate for a list of products and quantities — does not require a known customer and does not create anything. Use this when someone just wants to know roughly how much something would cost before deciding to place a real order. discount_bps (0-10,000, e.g. 1000 = 10%) is a plain, optional discount to apply — not tied to any customer, freely settable/changeable/removable on every call while still at the estimate stage. This is NOT a substitute for prepare_order: once a customer is identified and the order is being finalized, call prepare_order for the authoritative preview.",
   inputSchema,
   execute,
 };

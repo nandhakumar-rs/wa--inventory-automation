@@ -43,6 +43,13 @@
       "when": 1786375357375,
       "tag": "0005_glossy_prowler",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1786473020736,
+      "tag": "0006_cultured_leader",
+      "breakpoints": true
     }
   ]
 }

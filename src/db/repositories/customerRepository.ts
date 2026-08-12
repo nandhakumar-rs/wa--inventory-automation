@@ -48,23 +48,6 @@ export async function insertCustomer(
   return customer;
 }
 
-// @internal — raw update only, no validation (that's
-// customerService.applyDiscount's job). Returns null if the customer no
-// longer exists. Do not call from application code outside
-// customerService.ts.
-export async function updateDiscount(
-  client: DbClient,
-  customerId: string,
-  discountBps: number,
-): Promise<Customer | null> {
-  const [customer] = await client
-    .update(customers)
-    .set({ discountBps, updatedAt: new Date() })
-    .where(eq(customers.id, customerId))
-    .returning();
-  return customer ?? null;
-}
-
 // Exact normalizedName match first (normalizedName is unique, so at most one
 // row); falls back to a partial ILIKE match only when no exact match exists.
 // Explicit ORDER BY makes the partial-match path deterministic, since

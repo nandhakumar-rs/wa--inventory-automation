@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { formatBpsAsPercent, formatPaiseAsInr } from "@/domain/money";
+import { formatPaiseAsInr } from "@/domain/money";
 import { confirmPendingAction } from "@/services/pendingActionService";
 import { invalidArgumentsError, toToolError } from "./errorMapping";
 import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
@@ -57,24 +57,13 @@ async function execute(
         },
       };
     }
-    case "apply_discount": {
-      const customer = result.value.result;
-      return {
-        ok: true,
-        data: {
-          type: "apply_discount",
-          name: customer.name,
-          discountDisplay: formatBpsAsPercent(customer.discountBps),
-        },
-      };
-    }
   }
 }
 
 export const confirmPendingActionTool: ToolDefinition = {
   name: "confirm_pending_action",
   description:
-    "Execute the order/invoice/customer-creation/discount that was most recently proposed in this conversation (via prepare_order, propose_customer, or propose_discount) — this is the actual write. Call this the moment the user gives a clear affirmative ('yes', 'confirm', 'go ahead', etc.) right after you showed a preview. Takes no arguments — it always acts on this conversation's most recent pending preview. If there is nothing pending, it returns an error; do not call it speculatively.",
+    "Execute the order/invoice/customer-creation that was most recently proposed in this conversation (via prepare_order or propose_customer) — this is the actual write. Call this the moment the user gives a clear affirmative ('yes', 'confirm', 'go ahead', etc.) right after you showed a preview. Takes no arguments — it always acts on this conversation's most recent pending preview. If there is nothing pending, it returns an error; do not call it speculatively.",
   inputSchema,
   execute,
 };

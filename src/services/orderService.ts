@@ -10,8 +10,13 @@ import * as productRepository from "@/db/repositories/productRepository";
 import { calculateLineAmounts, calculateOrderTotals } from "@/domain/money";
 import { err, ok, type Result } from "@/domain/errors";
 
+const MAX_DISCOUNT_BPS = 10_000; // 100%
+
 // Deliberately no price/tax field on the item shape at all, so "never allow
 // the model to supply or override database pricing" holds by construction.
+// discountBps is a plain, freely-resuppliable input on the estimate/order
+// being built — not read from any stored customer field. See
+// ADR-0009 (superseding ADR-0007's per-customer discount).
 const prepareOrderInputSchema = z.object({
   customerId: z.string().min(1),
   items: z.array(
@@ -20,6 +25,7 @@ const prepareOrderInputSchema = z.object({
       quantity: z.number(),
     }),
   ),
+  discountBps: z.number().optional(),
 });
 
 export type PrepareOrderInput = z.infer<typeof prepareOrderInputSchema>;
@@ -34,6 +40,7 @@ const estimatePriceInputSchema = z.object({
       quantity: z.number(),
     }),
   ),
+  discountBps: z.number().optional(),
 });
 
 export type EstimatePriceInput = z.infer<typeof estimatePriceInputSchema>;
@@ -93,13 +100,25 @@ function findDuplicateLineItem(
 }
 
 // Batched product lookup, per-line validation, and discount/tax pricing —
-// shared by buildPreparedOrder (customer always resolved) and estimatePrice
-// (customer optional, discountBps 0 when absent). Never writes.
+// shared by buildPreparedOrder and estimatePrice, both of which pass a plain
+// discountBps (0 when the caller supplied none). Never writes.
 async function buildPricedLines(
   client: DbClient,
   items: readonly { productId: string; quantity: number }[],
   discountBps: number,
 ): Promise<Result<PreparedOrderLine[]>> {
+  if (
+    !Number.isInteger(discountBps) ||
+    discountBps < 0 ||
+    discountBps > MAX_DISCOUNT_BPS
+  ) {
+    return err(
+      "INVALID_DISCOUNT",
+      "Discount must be an integer between 0 and 10,000 basis points (0-100%).",
+      { discountBps },
+    );
+  }
+
   const productIds = items.map((item) => item.productId);
   const foundProducts = await productRepository.findManyByIds(
     client,
@@ -203,7 +222,7 @@ export async function buildPreparedOrder(
   const linesResult = await buildPricedLines(
     client,
     input.items,
-    customer.discountBps,
+    input.discountBps ?? 0,
   );
   if (!linesResult.ok) {
     return linesResult;
@@ -221,10 +240,11 @@ export async function prepareOrder(
 }
 
 // Read-only price estimate — does not require a resolved customer, unlike
-// prepare_order. Supplying customerId applies that customer's discount;
-// omitting it produces a gross (no-discount) estimate. Never writes. Added
-// post-V3 so a prospective customer can ask "how much would this cost?"
-// before being identified — see docs/dev-notes/v3.md.
+// prepare_order. discountBps is a plain, optional input independent of any
+// customer (see ADR-0009); omitting it produces a gross (no-discount)
+// estimate. Never writes. Added post-V3 so a prospective customer can ask
+// "how much would this cost?" before being identified — see
+// docs/dev-notes/v3.md.
 export async function estimatePrice(
   rawInput: EstimatePriceInput,
 ): Promise<Result<EstimatedPrice>> {
@@ -260,7 +280,7 @@ export async function estimatePrice(
   const linesResult = await buildPricedLines(
     db,
     input.items,
-    customer?.discountBps ?? 0,
+    input.discountBps ?? 0,
   );
   if (!linesResult.ok) {
     return linesResult;

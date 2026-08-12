@@ -11,7 +11,7 @@ const SECTIONS = [
   {
     href: "/customers",
     title: "Customers",
-    description: "Registered customers and their discount rates.",
+    description: "Registered customers and their contact details.",
   },
   {
     href: "/products",

@@ -1,5 +1,4 @@
 import {
-  integer,
   pgTable,
   text,
   timestamp,
@@ -18,11 +17,6 @@ export const customers = pgTable(
     phone: text("phone").notNull(),
     // Fictional demo value only — never real customer data.
     billingAddress: text("billing_address").notNull(),
-    // Basis points; 1000 = 10% off. Applied to the taxable subtotal before
-    // tax in domain/money.ts. Set only via propose_discount + confirm_pending_action
-    // (a real, deterministically-confirmed write since V4 — see ADR-0008)
-    // or seed fixtures.
-    discountBps: integer("discount_bps").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

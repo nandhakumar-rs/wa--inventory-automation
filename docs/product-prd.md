@@ -237,8 +237,10 @@ Exact dependency versions must be pinned by the lockfile. Major dependency choic
 | `normalizedName` | Searchable normalized representation |
 | `phone` | Fictional demo value only |
 | `billingAddress` | Fictional demo value only |
-| `discountBps` | Added post-V3. Basis points, applied to the taxable subtotal before tax (§12, `docs/decisions/ADR-0007-per-customer-discount-calculation.md`). Set via `propose_discount`/`apply_discount` (`docs/decisions/ADR-0006-interim-prompt-gated-write-tools.md`) or seed fixtures |
 | `createdAt`, `updatedAt` | Audit timestamps |
+
+Discount is not a customer field — see the Order table below and
+`docs/decisions/ADR-0009-order-level-discount.md`.
 
 ### Product
 
@@ -263,7 +265,7 @@ Exact dependency versions must be pinned by the lockfile. Major dependency choic
 | `customerId` | Customer reference |
 | `status` | `confirmed` for created prototype orders; future states are excluded |
 | `subtotalPaise` | Deterministically calculated |
-| `discountPaise` | Added post-V3. Aggregate discount snapshot at creation time (§12) |
+| `discountPaise` | Added post-V3. Aggregate discount snapshot at creation time — the `discount_bps` supplied on the `prepare_order` call that created this order, not read from any stored customer field (§12, `docs/decisions/ADR-0009-order-level-discount.md`) |
 | `taxPaise` | Deterministically calculated |
 | `totalPaise` | Subtotal minus discount plus tax |
 | `idempotencyKey` | Unique key preventing duplicate creation |
@@ -338,7 +340,7 @@ orderTaxPaise = sum(lineTaxPaise)
 orderTotalPaise = orderSubtotalPaise − orderDiscountPaise + orderTaxPaise
 ```
 
-`discountBps` (added post-V3, see `docs/decisions/ADR-0007-per-customer-discount-calculation.md`) is a per-customer basis-points rate, applied to the taxable amount **before** tax — tax is charged on the discounted amount, matching standard invoicing practice. It defaults to `0` (no discount) for every existing customer, so this is a strict extension of the original formula, not a breaking change.
+`discountBps` (added post-V3; formula fixed by `docs/decisions/ADR-0007-per-customer-discount-calculation.md`, sourcing changed by `docs/decisions/ADR-0009-order-level-discount.md`) is a basis-points rate applied to the taxable amount **before** tax — tax is charged on the discounted amount, matching standard invoicing practice. It is a plain, optional input on `estimate_price`/`prepare_order` — not tied to any customer — defaulting to `0` (no discount) when omitted, so this is a strict extension of the original formula, not a breaking change.
 
 The rounding method must be implemented once in the money domain module, documented beside the formula, and covered by boundary tests. The agent must never perform or override these calculations.
 
@@ -417,22 +419,21 @@ The rounding method must be implemented once in the money domain module, documen
 - `search_product(query)`
 - `list_products()` — added post-V3, based on live testing: without it, a user who does not already know an exact product name/SKU has no way to discover what is orderable before composing a request. Returns every active product's SKU, name, price, tax rate, and stock level.
 - `get_product(product_id)` — added post-V3, alongside `list_products()`. Returns full detail for one already-identified product (SKU, name, price, tax rate, stock, active status). Stock is informational only — no tool, service, or order/invoice creation path reads, reserves, or decrements it; this is deliberately not "complete inventory management" (§6 non-goal).
-- `estimate_price(items, customer_id?)` — added post-V3. A rough price quote for products/quantities, not requiring a resolved customer (unlike `prepare_order`). Supplying `customer_id` includes their discount. Never writes.
-- `prepare_order(customer_id, items)` — since V4, also persists a `create_order` `PendingAction` for the current conversation (see below).
+- `estimate_price(items, customer_id?, discount_bps?)` — added post-V3. A rough price quote for products/quantities, not requiring a resolved customer (unlike `prepare_order`). `discount_bps` (0–10,000) is a plain, optional discount — not tied to any customer (`docs/decisions/ADR-0009-order-level-discount.md`), freely re-suppliable on every call. Never writes.
+- `prepare_order(customer_id, items, discount_bps?)` — since V4, also persists a `create_order` `PendingAction` for the current conversation (see below). `discount_bps` is settable/changeable/removable on every call up until the order is confirmed; once confirmed, it is permanently locked into the order's snapshot with no update path.
 - `get_order(order_id)`
 - `get_invoice(invoice_id)`
 - `propose_customer(name, phone, billing_address)` — read-only preview, checks for a name collision. Since V4, also persists a `create_customer` `PendingAction`.
-- `propose_discount(customer_id, discount_bps)` — read-only preview, validates the rate (0–10,000 bps). Since V4, also persists an `apply_discount` `PendingAction`.
 - `propose_invoice()` — added in V4. No arguments — resolves the order most recently confirmed in the current conversation itself (via the `create_order` `PendingAction`'s own idempotency key), so the model never needs a raw order id across turns. Persists a `generate_invoice` `PendingAction`.
 
 ### Write operations — the confirmation mechanism (V4)
 
-The LLM does not directly execute any write tool for orders, invoices, customers, or discounts. `prepare_order`/`propose_customer`/`propose_discount`/`propose_invoice` each store a versioned, expiring `PendingAction` for the current conversation; two generic tools act on whichever one is most recent:
+The LLM does not directly execute any write tool for orders, invoices, or customers. `prepare_order`/`propose_customer`/`propose_invoice` each store a versioned, expiring `PendingAction` for the current conversation; two generic tools act on whichever one is most recent:
 
-- `confirm_pending_action()` — no arguments. Resolves and executes the current conversation's most recently proposed pending action via the matching deterministic service (`createOrder`, `createInvoice`, `createCustomer`, or `applyDiscount`). Confirming twice is safe (idempotent) for all four types — see `docs/decisions/ADR-0008-pending-action-confirmation-mechanism.md` for exactly how, including the one type-specific nuance (`create_customer`).
+- `confirm_pending_action()` — no arguments. Resolves and executes the current conversation's most recently proposed pending action via the matching deterministic service (`createOrder`, `createInvoice`, or `createCustomer`). Confirming twice is safe (idempotent) for all three types — see `docs/decisions/ADR-0008-pending-action-confirmation-mechanism.md` for exactly how, including the one type-specific nuance (`create_customer`).
 - `cancel_pending_action()` — no arguments. Cancels the current conversation's most recently proposed pending action; rejected if it was already executed.
 
-This retired `ADR-0006`'s earlier, prompt-only-gated exception for `create_customer`/`apply_discount` (that ADR is marked superseded by `ADR-0008`, not deleted) — every write in the system now goes through the same real, code-level confirmation gate, with no exceptions.
+This retired `ADR-0006`'s earlier, prompt-only-gated exception for `create_customer`/`apply_discount` (that ADR is marked superseded by `ADR-0008`, not deleted). Discount is not a write of its own (`docs/decisions/ADR-0009-order-level-discount.md`) — it only becomes part of a write when baked into a confirmed order. Every write in the system now goes through the same real, code-level confirmation gate, with no exceptions.
 
 Every tool must have:
 
@@ -522,7 +523,7 @@ Expected business failures must use stable error codes rather than matching erro
 - `ORDER_NOT_FOUND`
 - `INVOICE_ALREADY_EXISTS`
 - `CUSTOMER_ALREADY_EXISTS` — added post-V3, for `create_customer`'s normalized-name collision check
-- `INVALID_DISCOUNT` — added post-V3, for `propose_discount`/`apply_discount`'s range validation (0–10,000 bps)
+- `INVALID_DISCOUNT` — added post-V3, for `estimate_price`/`prepare_order`'s `discount_bps` range validation (0–10,000 bps); originally raised by `propose_discount`/`apply_discount` before `docs/decisions/ADR-0009-order-level-discount.md`
 - `WEBHOOK_SIGNATURE_INVALID`
 - `WEBHOOK_EVENT_ALREADY_PROCESSED`
 - `MODEL_UNAVAILABLE`

@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
 import { count, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { db } from "@/db/client";
 import * as conversationRepository from "@/db/repositories/conversationRepository";
@@ -12,7 +12,6 @@ import {
   cancelPendingAction,
   confirmPendingAction,
   preparePendingCustomer,
-  preparePendingDiscount,
   preparePendingInvoiceForLastOrder,
   preparePendingOrder,
 } from "@/services/pendingActionService";
@@ -20,10 +19,6 @@ import { resolveProduct } from "@/services/productService";
 
 let abcInteriorsId: string;
 let chairAId: string;
-
-const DISCOUNT_SUBJECT_NAME = "Concurrency Discount Co";
-const DISCOUNT_SUBJECT_NORMALIZED = "concurrency discount co";
-let discountSubjectId: string;
 
 async function newConversationId(): Promise<string> {
   const conversation = await conversationRepository.insert(db);
@@ -48,24 +43,7 @@ beforeAll(async () => {
   }
   abcInteriorsId = customerResult.value.id;
   chairAId = chairResult.value.id;
-
-  const [discountSubject] = await db
-    .insert(customers)
-    .values({
-      name: DISCOUNT_SUBJECT_NAME,
-      normalizedName: DISCOUNT_SUBJECT_NORMALIZED,
-      phone: "+91-90000-00095",
-      billingAddress: "6 Test Lane, Testville, TS 000000 (demo)",
-    })
-    .returning();
-  discountSubjectId = discountSubject.id;
 }, 30_000);
-
-afterAll(async () => {
-  await db
-    .delete(customers)
-    .where(eq(customers.normalizedName, DISCOUNT_SUBJECT_NORMALIZED));
-});
 
 describe("confirmPendingAction — concurrent/repeated confirmation", () => {
   it("resolves two concurrent confirms of the same order to exactly one order", async () => {
@@ -254,12 +232,67 @@ describe("confirmPendingAction — concurrent/repeated confirmation", () => {
       expect(cancelResult.error.code).toBe("PENDING_ACTION_NOT_FOUND");
     }
   });
+
+  // Discount is a plain input on prepare_order (ADR-0009), not its own write
+  // — these two tests prove it round-trips correctly through the same
+  // confirmation mechanism the order itself goes through.
+  it("confirming a prepare_order with a discount persists exactly that discount onto the created order", async () => {
+    const conversationId = await newConversationId();
+    const prepared = await preparePendingOrder(conversationId, {
+      customerId: abcInteriorsId,
+      items: [{ productId: chairAId, quantity: 1 }],
+      discountBps: 1_000, // 10%
+    });
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) return;
+    expect(prepared.value.preview.discountPaise).toBeGreaterThan(0);
+
+    const confirmed = await confirmPendingAction(conversationId);
+    expect(confirmed.ok).toBe(true);
+    if (confirmed.ok && confirmed.value.type === "create_order") {
+      expect(confirmed.value.result.order.discountPaise).toBe(
+        prepared.value.preview.discountPaise,
+      );
+    }
+  });
+
+  it("changing the discount on a later prepare_order call (before confirming) replaces what confirm persists", async () => {
+    const conversationId = await newConversationId();
+
+    const firstPreview = await preparePendingOrder(conversationId, {
+      customerId: abcInteriorsId,
+      items: [{ productId: chairAId, quantity: 1 }],
+      discountBps: 1_000, // 10%
+    });
+    expect(firstPreview.ok).toBe(true);
+    if (!firstPreview.ok) return;
+
+    // Same items, discount changed — proves discount is freely resettable
+    // per call, not sticky to the conversation or any customer.
+    const secondPreview = await preparePendingOrder(conversationId, {
+      customerId: abcInteriorsId,
+      items: [{ productId: chairAId, quantity: 1 }],
+      discountBps: 0,
+    });
+    expect(secondPreview.ok).toBe(true);
+    if (!secondPreview.ok) return;
+    expect(secondPreview.value.preview.discountPaise).toBe(0);
+    expect(secondPreview.value.preview.discountPaise).not.toBe(
+      firstPreview.value.preview.discountPaise,
+    );
+
+    const confirmed = await confirmPendingAction(conversationId);
+    expect(confirmed.ok).toBe(true);
+    if (confirmed.ok && confirmed.value.type === "create_order") {
+      expect(confirmed.value.result.order.discountPaise).toBe(0);
+    }
+  });
 });
 
 // One full concurrent round trip per pending-action type — create_order is
-// covered in depth above; these three cover generate_invoice/
-// create_customer/apply_discount so all four types are proven safe under
-// concurrent confirmation, not just orders.
+// covered in depth above; these two cover generate_invoice/create_customer
+// so all three types are proven safe under concurrent confirmation, not
+// just orders. (Discount is not its own pending-action type — see ADR-0009.)
 describe("confirmPendingAction — one round trip per remaining type", () => {
   it("generate_invoice: two concurrent confirms produce exactly one invoice", async () => {
     const orderConversationId = await newConversationId();
@@ -336,28 +369,5 @@ describe("confirmPendingAction — one round trip per remaining type", () => {
     expect(rows).toHaveLength(1);
 
     await db.delete(customers).where(eq(customers.id, rows[0].id));
-  });
-
-  it("apply_discount: two concurrent confirms set the same discount, no error", async () => {
-    const conversationId = await newConversationId();
-    const prepared = await preparePendingDiscount(conversationId, {
-      customerId: discountSubjectId,
-      discountBps: 750,
-    });
-    expect(prepared.ok).toBe(true);
-
-    const [r1, r2] = await Promise.all([
-      confirmPendingAction(conversationId),
-      confirmPendingAction(conversationId),
-    ]);
-
-    expect(r1.ok).toBe(true);
-    expect(r2.ok).toBe(true);
-
-    const [current] = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountSubjectId));
-    expect(current.discountBps).toBe(750);
   });
 });

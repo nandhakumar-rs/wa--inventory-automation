@@ -15,7 +15,6 @@ export const pendingActionType = pgEnum("pending_action_type", [
   "create_order",
   "generate_invoice",
   "create_customer",
-  "apply_discount",
 ]);
 
 export const pendingActionStatus = pgEnum("pending_action_status", [

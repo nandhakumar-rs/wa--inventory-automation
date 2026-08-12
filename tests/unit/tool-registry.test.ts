@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { toOpenAiTools, toolRegistry } from "@/agent/tools/registry";
 
 describe("tool registry", () => {
-  it("registers exactly the thirteen V4 tools with unique names", () => {
+  it("registers exactly the twelve tools with unique names", () => {
     const names = toolRegistry.map((tool) => tool.name);
     expect(names).toEqual([
       "search_customer",
@@ -15,7 +15,6 @@ describe("tool registry", () => {
       "get_order",
       "get_invoice",
       "propose_customer",
-      "propose_discount",
       "propose_invoice",
       "confirm_pending_action",
       "cancel_pending_action",

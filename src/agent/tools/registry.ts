@@ -9,16 +9,17 @@ import { getProductTool } from "./getProduct";
 import { listProductsTool } from "./listProducts";
 import { prepareOrderTool } from "./prepareOrder";
 import { proposeCustomerTool } from "./proposeCustomer";
-import { proposeDiscountTool } from "./proposeDiscount";
 import { proposeInvoiceTool } from "./proposeInvoice";
 import { searchCustomerTool } from "./searchCustomer";
 import { searchProductTool } from "./searchProduct";
 import type { ToolDefinition } from "./types";
 
-// V4: create_customer/apply_discount are no longer directly callable tools —
-// confirm_pending_action is now the only path to any of the four writes
-// (create_order, generate_invoice, create_customer, apply_discount). See
-// ADR-0008, superseding ADR-0006's interim direct-write exception.
+// V4: create_customer is no longer a directly callable tool —
+// confirm_pending_action is now the only path to any of the three writes
+// (create_order, generate_invoice, create_customer). See ADR-0008,
+// superseding ADR-0006's interim direct-write exception. Discount is not a
+// write of its own — it's a plain input on estimate_price/prepare_order,
+// see ADR-0009.
 export const toolRegistry: ToolDefinition[] = [
   searchCustomerTool,
   searchProductTool,
@@ -29,7 +30,6 @@ export const toolRegistry: ToolDefinition[] = [
   getOrderTool,
   getInvoiceTool,
   proposeCustomerTool,
-  proposeDiscountTool,
   proposeInvoiceTool,
   confirmPendingActionTool,
   cancelPendingActionTool,

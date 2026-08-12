@@ -7,7 +7,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatBpsAsPercent } from "@/domain/money";
 import { listCustomers } from "@/services/customerService";
 
 // Reads live, externally-mutable data (created by the agent/CLI simulator
@@ -37,7 +36,6 @@ export default async function CustomersPage() {
               <TableHead>Name</TableHead>
               <TableHead>Phone</TableHead>
               <TableHead>Billing address</TableHead>
-              <TableHead className="text-right">Discount</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -47,9 +45,6 @@ export default async function CustomersPage() {
                 <TableCell>{customer.phone}</TableCell>
                 <TableCell className="text-muted-foreground">
                   {customer.billingAddress}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {formatBpsAsPercent(customer.discountBps)}
                 </TableCell>
               </TableRow>
             ))}

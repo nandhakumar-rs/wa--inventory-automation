@@ -15,6 +15,9 @@ import type { ToolContext, ToolDefinition, ToolOutput } from "./types";
 // codes unreachable through this tool.
 // customer_id/product_id must be real ids, not names — see
 // docs/dev-notes/v3.md's crash-fix note for why.
+// discount_bps is a plain, optional, freely re-suppliable input — not tied
+// to any customer. Locked in permanently once this order is confirmed. See
+// ADR-0009 (superseding ADR-0007's per-customer discount).
 const inputSchema = z.object({
   customer_id: z.uuid(),
   items: z.array(
@@ -23,6 +26,7 @@ const inputSchema = z.object({
       quantity: z.number(),
     }),
   ),
+  discount_bps: z.number().optional(),
 });
 
 // V4: in addition to computing the preview, this now persists a
@@ -46,6 +50,7 @@ async function execute(
       productId: item.product_id,
       quantity: item.quantity,
     })),
+    discountBps: parsed.data.discount_bps,
   });
 
   if (!result.ok) {
@@ -91,7 +96,7 @@ async function execute(
 export const prepareOrderTool: ToolDefinition = {
   name: "prepare_order",
   description:
-    "Validate a proposed order (a resolved customer id and a list of resolved product ids with quantities), compute an authoritative price/tax/total preview, and store it as this conversation's pending confirmation. Does not create an order yet — that only happens if the user then confirms and you call confirm_pending_action. Always call this before showing an order summary to the user, and show the totals exactly as returned — never compute or restate them yourself. Calling this again (e.g. after the user changes quantities) replaces what a later confirm would act on.",
+    "Validate a proposed order (a resolved customer id and a list of resolved product ids with quantities), compute an authoritative price/tax/total preview, and store it as this conversation's pending confirmation. discount_bps (0-10,000, e.g. 1000 = 10%) is a plain, optional discount — not tied to any customer, freely settable/changeable/removable on every call up until the order is confirmed; once confirmed, the discount is permanently locked with no way to add, remove, or change it. Does not create an order yet — that only happens if the user then confirms and you call confirm_pending_action. Always call this before showing an order summary to the user, and show the totals exactly as returned — never compute or restate them yourself. Calling this again (e.g. after the user changes quantities or the discount) replaces what a later confirm would act on.",
   inputSchema,
   execute,
 };

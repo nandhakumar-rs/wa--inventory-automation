@@ -12,7 +12,6 @@ import { getProductTool } from "@/agent/tools/getProduct";
 import { listProductsTool } from "@/agent/tools/listProducts";
 import { prepareOrderTool } from "@/agent/tools/prepareOrder";
 import { proposeCustomerTool } from "@/agent/tools/proposeCustomer";
-import { proposeDiscountTool } from "@/agent/tools/proposeDiscount";
 import { proposeInvoiceTool } from "@/agent/tools/proposeInvoice";
 import { searchCustomerTool } from "@/agent/tools/searchCustomer";
 import { searchProductTool } from "@/agent/tools/searchProduct";
@@ -31,10 +30,6 @@ const AD_HOC_CUSTOMER_NORMALIZED = "modern furniture co";
 const AD_HOC_PRODUCT_SKU = "CHAIR-B";
 const AD_HOC_PRODUCT_NAME = "Office Chair B";
 const INACTIVE_PRODUCT_SKU = "STOOL-X";
-const DISCOUNT_CUSTOMER_NAME = "Discount Test Co";
-const DISCOUNT_CUSTOMER_NORMALIZED = "discount test co";
-const DISCOUNT_TARGET_NAME = "Discount Target Co";
-const DISCOUNT_TARGET_NORMALIZED = "discount target co";
 
 let abcInteriorsId: string;
 let chairAId: string;
@@ -43,16 +38,14 @@ let inactiveProductId: string;
 let seededOrderId: string;
 let seededOrderNumber: string;
 let seededInvoiceId: string;
-let discountCustomerId: string;
-let discountTargetId: string;
 
 // A single shared conversation for the read-only tools (search/list/get/
 // estimate), which either ignore context entirely or never write a pending
 // action — no isolation concerns between tests. prepare_order/
-// propose_customer/propose_discount/confirm/cancel each get their own fresh
-// conversation instead (see newContext below), since those write a real
-// pending_actions row and confirm/cancel resolve "the latest one for this
-// conversation" — sharing one across tests would let them interfere.
+// propose_customer/confirm/cancel each get their own fresh conversation
+// instead (see newContext below), since those write a real pending_actions
+// row and confirm/cancel resolve "the latest one for this conversation" —
+// sharing one across tests would let them interfere.
 let sharedContext: ToolContext;
 
 async function newContext(): Promise<ToolContext> {
@@ -71,29 +64,6 @@ beforeAll(async () => {
     phone: "+91-90000-00098",
     billingAddress: "2 Test Lane, Testville, TS 000000 (demo)",
   });
-
-  const [discountCustomer] = await db
-    .insert(customers)
-    .values({
-      name: DISCOUNT_CUSTOMER_NAME,
-      normalizedName: DISCOUNT_CUSTOMER_NORMALIZED,
-      phone: "+91-90000-00097",
-      billingAddress: "3 Test Lane, Testville, TS 000000 (demo)",
-      discountBps: 1_000, // 10%
-    })
-    .returning();
-  discountCustomerId = discountCustomer.id;
-
-  const [discountTarget] = await db
-    .insert(customers)
-    .values({
-      name: DISCOUNT_TARGET_NAME,
-      normalizedName: DISCOUNT_TARGET_NORMALIZED,
-      phone: "+91-90000-00096",
-      billingAddress: "4 Test Lane, Testville, TS 000000 (demo)",
-    })
-    .returning();
-  discountTargetId = discountTarget.id;
 
   await db.insert(products).values([
     {
@@ -182,12 +152,6 @@ afterAll(async () => {
   await db
     .delete(customers)
     .where(eq(customers.normalizedName, AD_HOC_CUSTOMER_NORMALIZED));
-  await db
-    .delete(customers)
-    .where(eq(customers.normalizedName, DISCOUNT_CUSTOMER_NORMALIZED));
-  await db
-    .delete(customers)
-    .where(eq(customers.normalizedName, DISCOUNT_TARGET_NORMALIZED));
   await db.delete(products).where(eq(products.sku, AD_HOC_PRODUCT_SKU));
   await db.delete(products).where(eq(products.sku, INACTIVE_PRODUCT_SKU));
 });
@@ -557,11 +521,12 @@ describe("prepare_order tool", () => {
     if (!result.ok) expect(result.error.code).toBe("INVALID_TOOL_ARGUMENTS");
   });
 
-  it("applies the customer's discount to a real order preview, per ADR-0007", async () => {
+  it("applies a plain discount_bps to a real order preview, per ADR-0009", async () => {
     const result = await prepareOrderTool.execute(
       {
-        customer_id: discountCustomerId,
+        customer_id: abcInteriorsId,
         items: [{ product_id: chairAId, quantity: 10 }],
+        discount_bps: 1_000, // 10%, not tied to the customer
       },
       await newContext(),
     );
@@ -581,6 +546,20 @@ describe("prepare_order tool", () => {
       expect(data.totalPaise).toBe(4_248_000);
       expect(data.totalDisplay).toContain("42,480.00");
     }
+  });
+
+  it("returns INVALID_DISCOUNT for an out-of-range discount_bps", async () => {
+    const result = await prepareOrderTool.execute(
+      {
+        customer_id: abcInteriorsId,
+        items: [{ product_id: chairAId, quantity: 1 }],
+        discount_bps: 20_000,
+      },
+      await newContext(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("INVALID_DISCOUNT");
   });
 });
 
@@ -606,11 +585,11 @@ describe("estimate_price tool", () => {
     }
   });
 
-  it("applies the customer's discount when customer_id is supplied", async () => {
+  it("applies a plain discount_bps, independent of any customer, per ADR-0009", async () => {
     const result = await estimatePriceTool.execute(
       {
-        customer_id: discountCustomerId,
         items: [{ product_id: chairAId, quantity: 10 }],
+        discount_bps: 1_000, // 10%
       },
       sharedContext,
     );
@@ -622,10 +601,24 @@ describe("estimate_price tool", () => {
         discountDisplay: string;
         totalDisplay: string;
       };
-      expect(data.customer?.name).toBe(DISCOUNT_CUSTOMER_NAME);
+      // No customer_id was supplied at all — discount still applies.
+      expect(data.customer).toBeNull();
       expect(data.discountDisplay).toContain("4,000.00");
       expect(data.totalDisplay).toContain("42,480.00");
     }
+  });
+
+  it("returns INVALID_DISCOUNT for an out-of-range discount_bps", async () => {
+    const result = await estimatePriceTool.execute(
+      {
+        items: [{ product_id: chairAId, quantity: 1 }],
+        discount_bps: -100,
+      },
+      sharedContext,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("INVALID_DISCOUNT");
   });
 
   it("returns CUSTOMER_NOT_FOUND for an unknown customer_id", async () => {
@@ -841,73 +834,15 @@ describe("propose_customer tool", () => {
   });
 });
 
-describe("propose_discount tool", () => {
-  it("previews a valid discount without writing anything", async () => {
-    const result = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId, discount_bps: 500 },
-      await newContext(),
-    );
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      const data = result.data as { discountDisplay: string };
-      expect(data.discountDisplay).toBe("5%");
-    }
-
-    const [current] = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountTargetId));
-    expect(current.discountBps).toBe(0);
-  });
-
-  it("returns INVALID_DISCOUNT for an out-of-range rate", async () => {
-    const result = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId, discount_bps: 20_000 },
-      await newContext(),
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("INVALID_DISCOUNT");
-  });
-
-  it("returns CUSTOMER_NOT_FOUND for an unknown customer id", async () => {
-    const result = await proposeDiscountTool.execute(
-      { customer_id: randomUUID(), discount_bps: 500 },
-      await newContext(),
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("CUSTOMER_NOT_FOUND");
-  });
-
-  it("returns INVALID_TOOL_ARGUMENTS, not a crash, for a customer name passed as customer_id", async () => {
-    const result = await proposeDiscountTool.execute(
-      { customer_id: "Raju", discount_bps: 1000 },
-      await newContext(),
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("INVALID_TOOL_ARGUMENTS");
-  });
-
-  it("returns INVALID_TOOL_ARGUMENTS for a missing discount_bps", async () => {
-    const result = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId },
-      await newContext(),
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("INVALID_TOOL_ARGUMENTS");
-  });
-});
-
-// V4: create_customer/apply_discount are no longer directly callable tools —
-// confirm_pending_action is the only way any propose_* preview becomes a
-// real write (ADR-0008, superseding ADR-0006). These tests exercise the
-// full propose -> confirm/cancel flow through the tool layer, for all four
-// pending-action types. Deeper concurrency/expiry/invalid-state coverage
-// lives in tests/integration/pending-action-confirmation.test.ts (Step 5).
+// V4: create_customer is no longer a directly callable tool —
+// confirm_pending_action is the only way any propose_*/prepare_order preview
+// becomes a real write (ADR-0008, superseding ADR-0006). These tests
+// exercise the full propose -> confirm/cancel flow through the tool layer,
+// for all three pending-action types. Deeper concurrency/expiry/
+// invalid-state coverage lives in
+// tests/integration/pending-action-confirmation.test.ts (Step 5). Discount
+// is not its own pending-action type — see ADR-0009 — so it's covered by
+// the prepare_order/estimate_price tests above instead.
 describe("confirm_pending_action / cancel_pending_action tools", () => {
   it("returns PENDING_ACTION_NOT_FOUND when nothing was ever proposed", async () => {
     const result = await confirmPendingActionTool.execute(
@@ -1039,64 +974,6 @@ describe("confirm_pending_action / cancel_pending_action tools", () => {
     const after = await db.select().from(customers);
     expect(after).toHaveLength(before.length);
   });
-
-  it("confirms a proposed discount, actually setting it", async () => {
-    const context = await newContext();
-    const proposed = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId, discount_bps: 500 },
-      context,
-    );
-    expect(proposed.ok).toBe(true);
-
-    const confirmed = await confirmPendingActionTool.execute({}, context);
-    expect(confirmed.ok).toBe(true);
-    if (confirmed.ok) {
-      const data = confirmed.data as {
-        type: string;
-        discountDisplay: string;
-      };
-      expect(data.type).toBe("apply_discount");
-      expect(data.discountDisplay).toBe("5%");
-    }
-
-    const [current] = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountTargetId));
-    expect(current.discountBps).toBe(500);
-
-    // Confirming twice is idempotent — same discount, no error.
-    const confirmedAgain = await confirmPendingActionTool.execute({}, context);
-    expect(confirmedAgain.ok).toBe(true);
-    const [afterSecondConfirm] = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountTargetId));
-    expect(afterSecondConfirm.discountBps).toBe(500);
-  });
-
-  it("cancels a proposed discount instead of confirming it, changing nothing", async () => {
-    const context = await newContext();
-    const before = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountTargetId));
-
-    const proposed = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId, discount_bps: 999 },
-      context,
-    );
-    expect(proposed.ok).toBe(true);
-
-    const cancelled = await cancelPendingActionTool.execute({}, context);
-    expect(cancelled.ok).toBe(true);
-
-    const after = await db
-      .select()
-      .from(customers)
-      .where(eq(customers.id, discountTargetId));
-    expect(after).toEqual(before);
-  });
 });
 
 // V4 Step 4: propose_invoice resolves "the order this conversation most
@@ -1176,14 +1053,19 @@ describe("propose_invoice tool", () => {
     const orderConfirmed = await confirmPendingActionTool.execute({}, context);
     expect(orderConfirmed.ok).toBe(true);
 
-    // A discount proposed (and left unconfirmed) in the same conversation
-    // afterward is now the "latest" pending_actions row by createdAt, but
-    // propose_invoice must still resolve the order, not be confused by it.
-    const proposedDiscount = await proposeDiscountTool.execute(
-      { customer_id: discountTargetId, discount_bps: 250 },
+    // A new customer proposed (and left unconfirmed) in the same
+    // conversation afterward is now the "latest" pending_actions row by
+    // createdAt, but propose_invoice must still resolve the order, not be
+    // confused by it.
+    const proposedCustomer = await proposeCustomerTool.execute(
+      {
+        name: `Unconfirmed Customer ${randomUUID()}`,
+        phone: "+91-90000-00065",
+        billing_address: "8 Test Lane, Testville, TS 000000 (demo)",
+      },
       context,
     );
-    expect(proposedDiscount.ok).toBe(true);
+    expect(proposedCustomer.ok).toBe(true);
 
     const proposedInvoice = await proposeInvoiceTool.execute({}, context);
     expect(proposedInvoice.ok).toBe(true);

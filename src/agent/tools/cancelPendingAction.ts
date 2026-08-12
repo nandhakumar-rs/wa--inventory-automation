@@ -27,7 +27,7 @@ async function execute(
 export const cancelPendingActionTool: ToolDefinition = {
   name: "cancel_pending_action",
   description:
-    "Cancel whatever was most recently proposed in this conversation (via prepare_order, propose_customer, or propose_discount) instead of confirming it — nothing is written. Call this when the user declines, says no, or backs out after seeing a preview. Takes no arguments — it always acts on this conversation's most recent pending preview.",
+    "Cancel whatever was most recently proposed in this conversation (via prepare_order or propose_customer) instead of confirming it — nothing is written. Call this when the user declines, says no, or backs out after seeing a preview. Takes no arguments — it always acts on this conversation's most recent pending preview.",
   inputSchema,
   execute,
 };

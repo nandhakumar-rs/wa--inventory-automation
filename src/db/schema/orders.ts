@@ -33,8 +33,8 @@ export const orders = pgTable(
     status: orderStatus("status").notNull().default("confirmed"),
     subtotalPaise: integer("subtotal_paise").notNull(),
     // Aggregate discount applied at order-creation time (sum of per-line
-    // discounts) — an immutable snapshot, like subtotal/tax, not a live
-    // reference to the customer's current discountBps.
+    // discounts) — an immutable snapshot of the discount_bps the model
+    // supplied on that prepare_order call, like subtotal/tax. See ADR-0009.
     discountPaise: integer("discount_paise").notNull().default(0),
     taxPaise: integer("tax_paise").notNull(),
     totalPaise: integer("total_paise").notNull(),

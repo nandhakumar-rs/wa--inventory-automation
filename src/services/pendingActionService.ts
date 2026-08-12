@@ -13,14 +13,10 @@ import type { PendingAction } from "@/db/repositories/pendingActionRepository";
 import { err, ok, type Result } from "@/domain/errors";
 import { normalizeName } from "@/lib/normalize";
 import {
-  applyDiscount,
   createCustomer,
   proposeCustomer,
-  proposeDiscount,
-  type ApplyDiscountInput,
   type CustomerInput,
   type ProposedCustomer,
-  type ProposedDiscount,
 } from "@/services/customerService";
 import {
   createInvoice,
@@ -48,6 +44,10 @@ const createOrderPayloadSchema = z.object({
   version: z.literal(1),
   customerId: z.uuid(),
   items: z.array(z.object({ productId: z.uuid(), quantity: z.number() })),
+  // The exact discount shown in the prepare_order preview — persisted so a
+  // later confirm writes precisely what was previewed, not a re-defaulted
+  // value. See ADR-0009.
+  discountBps: z.number(),
 });
 
 const generateInvoicePayloadSchema = z.object({
@@ -60,12 +60,6 @@ const createCustomerPayloadSchema = z.object({
   name: z.string().min(1),
   phone: z.string().min(1),
   billingAddress: z.string().min(1),
-});
-
-const applyDiscountPayloadSchema = z.object({
-  version: z.literal(1),
-  customerId: z.uuid(),
-  discountBps: z.number(),
 });
 
 type PreparedPendingAction<TPreview> = {
@@ -89,9 +83,8 @@ async function insertPending(
 
 // Each prepare* function re-validates through the exact same read-only
 // preview logic the corresponding tool already used pre-V4 (buildPreparedOrder,
-// buildPreparedInvoice, proposeCustomer, proposeDiscount) — no duplicated
-// validation, and the preview returned here is the same preview shown to the
-// user. Never writes.
+// buildPreparedInvoice, proposeCustomer) — no duplicated validation, and the
+// preview returned here is the same preview shown to the user. Never writes.
 
 export async function preparePendingOrder(
   conversationId: string,
@@ -106,6 +99,7 @@ export async function preparePendingOrder(
     version: 1,
     customerId: input.customerId,
     items: input.items,
+    discountBps: input.discountBps ?? 0,
   });
   const row = await insertPending(conversationId, "create_order", payload);
   return ok({ pendingActionId: row.id, preview: prepared.value });
@@ -179,20 +173,6 @@ export async function preparePendingCustomer(
   return ok({ pendingActionId: row.id, preview: prepared.value });
 }
 
-export async function preparePendingDiscount(
-  conversationId: string,
-  input: ApplyDiscountInput,
-): Promise<Result<PreparedPendingAction<ProposedDiscount>>> {
-  const prepared = await proposeDiscount(input);
-  if (!prepared.ok) {
-    return prepared;
-  }
-
-  const payload = applyDiscountPayloadSchema.parse({ version: 1, ...input });
-  const row = await insertPending(conversationId, "apply_discount", payload);
-  return ok({ pendingActionId: row.id, preview: prepared.value });
-}
-
 // Resolves the single row a plain "yes"/"no" reply should act on: the most
 // recently created pending_action for this conversation, of any status.
 // Maps a stale/consumed row to the correct PRD error code instead of
@@ -245,20 +225,17 @@ async function markExecutedOnce(pending: PendingAction): Promise<void> {
 export type ConfirmedPendingAction =
   | { type: "create_order"; result: OrderWithItems }
   | { type: "generate_invoice"; result: Invoice }
-  | { type: "create_customer"; result: Customer }
-  | { type: "apply_discount"; result: Customer };
+  | { type: "create_customer"; result: Customer };
 
-// The only place any of the four deterministic writes (createOrder,
-// createInvoice, createCustomer, applyDiscount) get called from the agent
-// side. Confirming twice is safe by construction for create_order/
-// generate_invoice/apply_discount — each already has its own idempotent
-// replay (idempotencyKey, orderId's own uniqueness, and a plain UPDATE
-// respectively — see ADR-0002, ADR-0003, and customerService.applyDiscount).
-// create_customer is the one exception: its INSERT has no natural
-// idempotency key, so a second call would surface CUSTOMER_ALREADY_EXISTS
-// instead of gracefully returning the same customer — handled below by
-// re-fetching instead of re-inserting when this pending action is already
-// 'executed'.
+// The only place any of the three deterministic writes (createOrder,
+// createInvoice, createCustomer) get called from the agent side. Confirming
+// twice is safe by construction for create_order/generate_invoice — each
+// already has its own idempotent replay (idempotencyKey, orderId's own
+// uniqueness — see ADR-0002, ADR-0003). create_customer is the one
+// exception: its INSERT has no natural idempotency key, so a second call
+// would surface CUSTOMER_ALREADY_EXISTS instead of gracefully returning the
+// same customer — handled below by re-fetching instead of re-inserting when
+// this pending action is already 'executed'.
 export async function confirmPendingAction(
   conversationId: string,
 ): Promise<Result<ConfirmedPendingAction>> {
@@ -272,7 +249,11 @@ export async function confirmPendingAction(
     case "create_order": {
       const payload = createOrderPayloadSchema.parse(pending.payload);
       const result = await createOrder(
-        { customerId: payload.customerId, items: payload.items },
+        {
+          customerId: payload.customerId,
+          items: payload.items,
+          discountBps: payload.discountBps,
+        },
         pending.idempotencyKey,
       );
       if (!result.ok) {
@@ -289,18 +270,6 @@ export async function confirmPendingAction(
       }
       await markExecutedOnce(pending);
       return ok({ type: "generate_invoice", result: result.value });
-    }
-    case "apply_discount": {
-      const payload = applyDiscountPayloadSchema.parse(pending.payload);
-      const result = await applyDiscount({
-        customerId: payload.customerId,
-        discountBps: payload.discountBps,
-      });
-      if (!result.ok) {
-        return result;
-      }
-      await markExecutedOnce(pending);
-      return ok({ type: "apply_discount", result: result.value });
     }
     case "create_customer": {
       const payload = createCustomerPayloadSchema.parse(pending.payload);

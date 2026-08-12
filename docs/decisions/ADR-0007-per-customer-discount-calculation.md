@@ -2,7 +2,16 @@
 
 ## Status
 
-Accepted — 2026-08-10
+Superseded by [ADR-0009](./ADR-0009-order-level-discount.md) — 2026-08-12. The
+discount **formula and shared-pricing-path decisions below (§1-3) still
+apply unchanged** — discount is still applied before tax, and `estimate_price`/
+`prepare_order` still share one pricing path via `buildPricedLines`. What's
+superseded is §4 and the framing throughout this document that discount is a
+*stored, per-customer* field (`customers.discountBps`): it is now a plain,
+freely-resuppliable input on the estimate/order itself, not read from or
+written to the customer. See ADR-0009 for why and what changed.
+
+Originally: Accepted — 2026-08-10
 
 ## Context
 
