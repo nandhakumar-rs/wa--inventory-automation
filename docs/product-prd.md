@@ -405,6 +405,14 @@ The rounding method must be implemented once in the money domain module, documen
 - Send text responses and invoice documents.
 - Keep channel failure separate from business-operation success so a retry does not recreate an order.
 
+Note (ADR-0010, 2026-08-12): "text responses" includes WhatsApp's
+lightweight interactive messages (reply buttons for confirm/cancel, list
+messages for ambiguous-match disambiguation) as a UX layer over the same
+text-based confirm/cancel and disambiguation semantics already defined
+elsewhere in this document — not a new requirement type, and not WhatsApp
+Flows. Full WhatsApp Flows are explicitly out of scope: see ADR-0010 for
+the reasoning.
+
 ### FR-9: Local simulator
 
 - Exercise the same orchestrator and services as WhatsApp.

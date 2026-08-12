@@ -61,6 +61,11 @@ async function execute(
   return {
     ok: true,
     data: {
+      // Preview only — nothing has been written. Stated in the tool result
+      // itself because prompt rules alone repeatedly failed to stop the model
+      // reporting these as completed (ADR-0012).
+      status: "preview_only",
+      note: "NOTHING HAS BEEN CREATED YET. This is only a preview. You MUST call confirm_pending_action after the user confirms, and you must not tell the user it was created until that call succeeds.",
       customer: {
         id: preview.customer.id,
         name: preview.customer.name,

@@ -9,13 +9,17 @@ export type ErrorCode =
   | "DUPLICATE_LINE_ITEM"
   | "ORDER_NOT_FOUND"
   | "INVOICE_NOT_FOUND"
+  | "INVOICE_HAS_NO_ITEMS"
   | "MODEL_UNAVAILABLE"
   | "CUSTOMER_ALREADY_EXISTS"
   | "INVALID_DISCOUNT"
   | "TOOL_EXECUTION_FAILED"
   | "PENDING_ACTION_NOT_FOUND"
   | "PENDING_ACTION_EXPIRED"
-  | "PENDING_ACTION_ALREADY_EXECUTED";
+  | "PENDING_ACTION_ALREADY_EXECUTED"
+  | "WEBHOOK_SIGNATURE_INVALID"
+  | "WEBHOOK_EVENT_ALREADY_PROCESSED"
+  | "WHATSAPP_DELIVERY_FAILED";
 
 // Plain data, never thrown — callers switch on `code` (a stable string union),
 // never on `message`. Real exceptions are reserved for genuine infrastructure

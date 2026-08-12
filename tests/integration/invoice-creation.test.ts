@@ -156,6 +156,7 @@ describe("createInvoice", () => {
             billingAddress: "Nowhere",
           },
           subtotalPaise: 100,
+          discountPaise: 0,
           taxPaise: 18,
           totalPaise: 118,
           pdfToken: randomUUID(),

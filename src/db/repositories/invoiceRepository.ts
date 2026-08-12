@@ -37,6 +37,20 @@ export async function findById(
   return invoice ?? null;
 }
 
+// Lookup by the human-readable number (e.g. "INV-1042") — the only invoice
+// identifier a user ever sees, since raw ids never reach the chat surface.
+export async function findByInvoiceNumber(
+  client: DbClient,
+  invoiceNumber: string,
+): Promise<Invoice | null> {
+  const [invoice] = await client
+    .select()
+    .from(invoices)
+    .where(eq(invoices.invoiceNumber, invoiceNumber));
+
+  return invoice ?? null;
+}
+
 export async function findByPdfToken(
   client: DbClient,
   pdfToken: string,
@@ -71,6 +85,7 @@ export async function insertInvoice(
     orderId: string;
     customerSnapshot: CustomerSnapshot;
     subtotalPaise: number;
+    discountPaise: number;
     taxPaise: number;
     totalPaise: number;
     pdfToken: string;

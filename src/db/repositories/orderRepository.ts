@@ -56,6 +56,20 @@ export async function findByIdempotencyKey(
   return { order, items };
 }
 
+// Lookup by the human-readable number (e.g. "ORD-1042") — the only order
+// identifier a user ever sees, since raw ids never reach the chat surface.
+export async function findByOrderNumber(
+  client: DbClient,
+  orderNumber: string,
+): Promise<Order | null> {
+  const [order] = await client
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNumber, orderNumber));
+
+  return order ?? null;
+}
+
 export async function findById(
   client: DbClient,
   orderId: string,

@@ -75,6 +75,28 @@ function toChatMessage(message: Message): OpenAI.ChatCompletionMessageParam {
   return { role: message.role, content: message.content };
 }
 
+// Safe metadata only: which tool ran and whether it succeeded, never the
+// arguments or result payload (those carry customer names, addresses, and
+// money). Required by CLAUDE.md §6 — without it a tool that returns a
+// domain error is completely invisible, since that path is handed back to
+// the model rather than raised.
+function logToolCall(
+  conversationId: string,
+  name: string,
+  output: ToolOutput,
+): void {
+  console.log(
+    JSON.stringify({
+      level: "info",
+      event: "tool_call",
+      conversationId,
+      tool: name,
+      ok: output.ok,
+      ...(output.ok ? {} : { code: output.error.code }),
+    }),
+  );
+}
+
 // Structured, safe-to-log failure record — never includes provider error
 // text in anything returned to the user, only in this log line.
 function logAgentFailure(
@@ -148,6 +170,7 @@ async function dispatchToolCall(
   // loop and crashing the turn. See docs/dev-notes/v3.md.
   try {
     const output = await tool.execute(args, context);
+    logToolCall(context.conversationId, tool.name, output);
     trace.push({ name: tool.name, args, output });
     return output;
   } catch (error) {
@@ -163,6 +186,7 @@ async function dispatchToolCall(
         message: "Something went wrong while processing that request.",
       },
     };
+    logToolCall(context.conversationId, tool.name, output);
     trace.push({ name: tool.name, args, output });
     return output;
   }
@@ -190,8 +214,12 @@ async function finalizeTurn(
 export async function runTurn(
   session: Session,
   userMessage: string,
-  deps: RunTurnDeps = defaultDeps,
+  // Partial so a caller can replace one dependency without restating the
+  // others — the WhatsApp adapter swaps only `conversations` (to resolve by
+  // phone number) and keeps the real client and tool registry.
+  overrides: Partial<RunTurnDeps> = {},
 ): Promise<{ session: Session; reply: string; toolCalls: ToolCallTrace[] }> {
+  const deps: RunTurnDeps = { ...defaultDeps, ...overrides };
   const { conversationId, history } = await deps.conversations.resolveActive(
     session.conversationId,
   );

@@ -19,40 +19,76 @@ type ConversationMessage = {
 // rather than also closing a conversation the instant an order is created.
 const CONVERSATION_IDLE_TIMEOUT_MS = PENDING_ACTION_TTL_MS;
 
+// Returns this conversation's history when it is still within the idle
+// window (including when it has no messages yet — nothing to be stale
+// relative to), or null when it has gone idle and the caller should start a
+// fresh conversation instead. Shared by both resolvers below so the CLI and
+// WhatsApp apply one identical staleness rule, not two similar ones.
+async function loadHistoryIfActive(
+  conversationId: string,
+): Promise<ConversationMessage[] | null> {
+  const lastMessageAt = await messageRepository.findLastCreatedAt(
+    db,
+    conversationId,
+  );
+  const isStale =
+    lastMessageAt !== null &&
+    Date.now() - lastMessageAt.getTime() >= CONVERSATION_IDLE_TIMEOUT_MS;
+
+  if (isStale) {
+    return null;
+  }
+
+  const rows = await messageRepository.findByConversationId(db, conversationId);
+  return rows.map((row) => ({
+    role: row.role,
+    content: row.content,
+    timestamp: row.createdAt.toISOString(),
+  }));
+}
+
 // Decides whether the caller continues its existing conversation or starts
-// a fresh one: reused when non-null and its last message is within the idle
-// window (or has no messages yet at all — nothing to be stale relative to);
-// otherwise a new conversation row is created. Called once at the start of
-// every runTurn() via the orchestrator's injected ConversationStore.
+// a fresh one. Called once at the start of every runTurn() via the
+// orchestrator's injected ConversationStore. Used by the CLI simulator,
+// which tracks its own conversationId across turns.
 export async function resolveActiveConversation(
   currentConversationId: string | null,
 ): Promise<{ conversationId: string; history: ConversationMessage[] }> {
   if (currentConversationId) {
-    const lastMessageAt = await messageRepository.findLastCreatedAt(
-      db,
-      currentConversationId,
-    );
-    const isStale =
-      lastMessageAt !== null &&
-      Date.now() - lastMessageAt.getTime() >= CONVERSATION_IDLE_TIMEOUT_MS;
-
-    if (!isStale) {
-      const rows = await messageRepository.findByConversationId(
-        db,
-        currentConversationId,
-      );
-      return {
-        conversationId: currentConversationId,
-        history: rows.map((row) => ({
-          role: row.role,
-          content: row.content,
-          timestamp: row.createdAt.toISOString(),
-        })),
-      };
+    const history = await loadHistoryIfActive(currentConversationId);
+    if (history !== null) {
+      return { conversationId: currentConversationId, history };
     }
   }
 
   const conversation = await conversationRepository.insert(db);
+  return { conversationId: conversation.id, history: [] };
+}
+
+// The WhatsApp equivalent: an inbound webhook carries no conversation id,
+// only the sender's phone number, so continuity is resolved from that number
+// instead. Applies the same idle-timeout rollover — a number that messages
+// again after 15 minutes of silence starts a new conversation rather than
+// resuming a stale one. New conversations record the phone number so the
+// next inbound message can find them.
+export async function resolveActiveConversationByWhatsappPhone(
+  whatsappPhone: string,
+): Promise<{ conversationId: string; history: ConversationMessage[] }> {
+  const latest = await conversationRepository.findLatestByWhatsappPhone(
+    db,
+    whatsappPhone,
+  );
+
+  if (latest) {
+    const history = await loadHistoryIfActive(latest.id);
+    if (history !== null) {
+      return { conversationId: latest.id, history };
+    }
+  }
+
+  const conversation = await conversationRepository.insert(db, {
+    whatsappPhone,
+  });
   return { conversationId: conversation.id, history: [] };
 }
 

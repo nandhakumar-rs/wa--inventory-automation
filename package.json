@@ -18,7 +18,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "simulate": "tsx --env-file=.env src/cli/simulate.ts",
-    "eval:v3": "tsx --env-file=.env src/cli/evalV3.ts"
+    "eval:v3": "tsx --env-file=.env src/cli/evalV3.ts",
+    "wa:check": "tsx --env-file=.env src/cli/waCheck.ts",
+    "wa:extend-token": "tsx --env-file=.env src/cli/waExtendToken.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

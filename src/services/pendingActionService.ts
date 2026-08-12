@@ -5,6 +5,7 @@ import { z } from "zod";
 import { db } from "@/db/client";
 import * as customerRepository from "@/db/repositories/customerRepository";
 import type { Customer } from "@/db/repositories/customerRepository";
+import * as invoiceRepository from "@/db/repositories/invoiceRepository";
 import type { Invoice } from "@/db/repositories/invoiceRepository";
 import * as orderRepository from "@/db/repositories/orderRepository";
 import type { OrderWithItems } from "@/db/repositories/orderRepository";
@@ -159,6 +160,29 @@ export async function preparePendingInvoiceForLastOrder(
   return preparePendingInvoice(conversationId, order.order.id);
 }
 
+// Previews an invoice for any existing order, identified by its
+// human-readable number. Needed because an order confirmed in an earlier
+// conversation is unreachable via preparePendingInvoiceForLastOrder — the
+// agent could offer to generate an invoice for it and then be unable to.
+// Still goes through the same pending-action confirmation as every other
+// write; nothing is created until confirm_pending_action runs.
+export async function preparePendingInvoiceForOrderNumber(
+  conversationId: string,
+  orderNumber: string,
+): Promise<Result<PreparedPendingAction<PreparedInvoice>>> {
+  const order = await orderRepository.findByOrderNumber(
+    db,
+    orderNumber.trim().toUpperCase(),
+  );
+  if (!order) {
+    return err("ORDER_NOT_FOUND", "No order was found with that number.", {
+      orderNumber,
+    });
+  }
+
+  return preparePendingInvoice(conversationId, order.id);
+}
+
 export async function preparePendingCustomer(
   conversationId: string,
   input: CustomerInput,
@@ -209,6 +233,26 @@ async function resolveActionable(
   }
 
   return ok(pending);
+}
+
+// Read-only view of "is something awaiting confirmation right now". Unlike
+// resolveActionable it never mutates — no lazy expiry flip — because it is
+// called on the presentation path after every turn, where a side effect
+// would be wrong. Used to show the true pending state to the user even when
+// the model's own reply contradicts it (ADR-0012).
+export async function findOpenPendingAction(
+  conversationId: string,
+): Promise<{ type: PendingAction["type"] } | null> {
+  const pending = await pendingActionRepository.findLatest(db, conversationId);
+  if (
+    !pending ||
+    pending.status !== "pending" ||
+    pending.expiresAt.getTime() <= Date.now()
+  ) {
+    return null;
+  }
+
+  return { type: pending.type };
 }
 
 async function markExecutedOnce(pending: PendingAction): Promise<void> {
@@ -301,6 +345,28 @@ export async function confirmPendingAction(
       throw new Error(`Unhandled pending action type: ${exhaustiveCheck}`);
     }
   }
+}
+
+// Read-only lookup of the invoice this conversation most recently had
+// generated, resolved the same no-id way as preparePendingInvoiceForLastOrder.
+// Used by the WhatsApp adapter to attach the PDF as a document after an
+// invoice is confirmed — the adapter needs the pdfToken, which the confirm
+// tool's model-facing output deliberately does not expose.
+export async function findLatestInvoiceForConversation(
+  conversationId: string,
+): Promise<Invoice | null> {
+  const lastInvoiceAction =
+    await pendingActionRepository.findLatestExecutedByType(
+      db,
+      conversationId,
+      "generate_invoice",
+    );
+  if (!lastInvoiceAction) {
+    return null;
+  }
+
+  const payload = generateInvoicePayloadSchema.parse(lastInvoiceAction.payload);
+  return invoiceRepository.findByOrderId(db, payload.orderId);
 }
 
 // Cancelling something already executed is rejected (you can't cancel a

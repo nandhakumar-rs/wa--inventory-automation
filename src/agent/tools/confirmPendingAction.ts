@@ -54,6 +54,10 @@ async function execute(
         data: {
           type: "create_customer",
           name: customer.name,
+          // In-band restatement of system-prompt rules 6/14, at the exact
+          // point the model has previously conflated this write with an
+          // order: creating a customer never also places their order.
+          note: "Only this customer record was created. No order and no invoice exist yet. If the user was working toward an order, call prepare_order now to show a separate order preview, which needs its own confirmation.",
         },
       };
     }

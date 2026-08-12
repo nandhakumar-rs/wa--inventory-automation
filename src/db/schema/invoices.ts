@@ -37,6 +37,10 @@ export const invoices = pgTable(
       .notNull()
       .$type<CustomerSnapshot>(),
     subtotalPaise: integer("subtotal_paise").notNull(),
+    // Snapshotted alongside the other figures so the printed breakdown can
+    // reconcile: subtotal - discount + tax = total. Omitting it (before
+    // ADR-0011) made discounted invoices appear arithmetically wrong.
+    discountPaise: integer("discount_paise").notNull().default(0),
     taxPaise: integer("tax_paise").notNull(),
     totalPaise: integer("total_paise").notNull(),
     // Opaque token for controlled document retrieval.

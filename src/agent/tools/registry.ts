@@ -12,6 +12,8 @@ import { proposeCustomerTool } from "./proposeCustomer";
 import { proposeInvoiceTool } from "./proposeInvoice";
 import { searchCustomerTool } from "./searchCustomer";
 import { searchProductTool } from "./searchProduct";
+import { findInvoiceTool } from "./findInvoice";
+import { sendInvoicePdfTool } from "./sendInvoicePdf";
 import type { ToolDefinition } from "./types";
 
 // V4: create_customer is no longer a directly callable tool —
@@ -31,6 +33,8 @@ export const toolRegistry: ToolDefinition[] = [
   getInvoiceTool,
   proposeCustomerTool,
   proposeInvoiceTool,
+  findInvoiceTool,
+  sendInvoicePdfTool,
   confirmPendingActionTool,
   cancelPendingActionTool,
 ];

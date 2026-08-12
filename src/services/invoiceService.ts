@@ -116,6 +116,7 @@ export async function createInvoice(orderId: string): Promise<Result<Invoice>> {
           billingAddress: prepared.value.customer.billingAddress,
         },
         subtotalPaise: prepared.value.order.subtotalPaise,
+        discountPaise: prepared.value.order.discountPaise,
         taxPaise: prepared.value.order.taxPaise,
         totalPaise: prepared.value.order.totalPaise,
         pdfToken,

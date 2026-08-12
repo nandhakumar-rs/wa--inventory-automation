@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { renderInvoicePdf, type InvoicePdfInput } from "@/domain/invoicePdf";
 
 const fixture: InvoicePdfInput = {
+  orderNumber: "ORD-1042",
+  discountPaise: 0,
   invoiceNumber: "INV-1000",
   createdAt: new Date("2026-08-10T00:00:00.000Z"),
   customerSnapshot: {
@@ -79,5 +81,38 @@ describe("renderInvoicePdf", () => {
     for (const item of fixture.items) {
       expect(text).toContain(item.skuSnapshot);
     }
+  });
+});
+
+describe("renderInvoicePdf — order reference and discount", () => {
+  it("prints the order number so the invoice traces back to its order", async () => {
+    const pdf = await renderInvoicePdf({ ...fixture, orderNumber: "ORD-2108" });
+    const text = await extractText(pdf);
+
+    expect(text).toContain("Order No: ORD-2108");
+  });
+
+  it("prints a discount line and the figures reconcile", async () => {
+    // 96,000 - 4,800 + 16,416 = 1,07,616 (the real ORD-2108 numbers).
+    const pdf = await renderInvoicePdf({
+      ...fixture,
+      subtotalPaise: 9_600_000,
+      discountPaise: 480_000,
+      taxPaise: 1_641_600,
+      totalPaise: 10_761_600,
+    });
+    const text = await extractText(pdf);
+
+    expect(text).toContain("Discount:");
+    expect(text).toContain("Rs. 4,800.00");
+    expect(text).toContain("Rs. 96,000.00");
+    expect(text).toContain("Rs. 1,07,616.00");
+  });
+
+  it("omits the discount line entirely when there is no discount", async () => {
+    const pdf = await renderInvoicePdf({ ...fixture, discountPaise: 0 });
+    const text = await extractText(pdf);
+
+    expect(text).not.toContain("Discount:");
   });
 });

@@ -23,9 +23,12 @@ export type InvoicePdfLineItem = {
 
 export type InvoicePdfInput = {
   invoiceNumber: string;
+  // Printed so the document can be traced back to the order it bills.
+  orderNumber: string;
   createdAt: Date;
   customerSnapshot: CustomerSnapshot;
   subtotalPaise: number;
+  discountPaise: number;
   taxPaise: number;
   totalPaise: number;
   items: readonly InvoicePdfLineItem[];
@@ -88,6 +91,7 @@ export async function renderInvoicePdf(
       .text("TAX INVOICE", { align: "right" })
       .fontSize(10)
       .text(`Invoice No: ${input.invoiceNumber}`, { align: "right" })
+      .text(`Order No: ${input.orderNumber}`, { align: "right" })
       .text(`Date: ${input.createdAt.toISOString().slice(0, 10)}`, {
         align: "right",
       })
@@ -179,6 +183,23 @@ export async function renderInvoicePdf(
       totalsY,
       totalLineOptions,
     );
+    // Only when non-zero, so undiscounted invoices are unchanged. Without
+    // this row a discounted invoice reads as wrong: subtotal + tax would
+    // not equal the printed total. See ADR-0011.
+    if (input.discountPaise > 0) {
+      totalsY += ROW_HEIGHT;
+      doc.text("Discount:", COLUMN.tax.x, totalsY, {
+        width: COLUMN.tax.width,
+        align: "right",
+      });
+      doc.text(
+        `- ${formatPaise(input.discountPaise)}`,
+        COLUMN.total.x,
+        totalsY,
+        totalLineOptions,
+      );
+    }
+
     totalsY += ROW_HEIGHT;
     doc.text("Tax:", COLUMN.tax.x, totalsY, {
       width: COLUMN.tax.width,
